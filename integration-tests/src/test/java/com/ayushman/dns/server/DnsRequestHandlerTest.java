@@ -70,8 +70,8 @@ public class DnsRequestHandlerTest {
         assertEquals(1_232, edns.udpPayloadSize());
         assertEquals(0, edns.extendedRcode());
         assertEquals(EdnsInfo.VERSION_ZERO, edns.version());
-        assertEquals(0, edns.flags());
-        assertEquals(false, edns.dnssecOk());
+        assertEquals(EdnsInfo.DNSSEC_OK_FLAG, edns.flags());
+        assertEquals(true, edns.dnssecOk());
     }
 
     @Test
