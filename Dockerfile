@@ -14,12 +14,20 @@ COPY dns-server/pom.xml ./dns-server/pom.xml
 COPY admin-api/pom.xml ./admin-api/pom.xml
 COPY integration-tests/pom.xml ./integration-tests/pom.xml
 RUN --mount=type=cache,id=dns-platform-maven,target=/root/.m2,sharing=locked \
-    mvn -B -ntp -pl dns-server -am -Drevision="${APP_VERSION}" \
+    mvn -B -ntp \
+        -Daether.connector.http.retryHandler.count=5 \
+        -Daether.connector.http.retryHandler.interval=10000 \
+        -Daether.connector.http.retryHandler.intervalMax=60000 \
+        -pl dns-server -am -Drevision="${APP_VERSION}" \
         -DskipTests dependency:go-offline
 COPY dns-core/src ./dns-core/src
 COPY dns-server/src ./dns-server/src
 RUN --mount=type=cache,id=dns-platform-maven,target=/root/.m2,sharing=locked \
-    mvn -B -ntp -pl dns-server -am -Drevision="${APP_VERSION}" \
+    mvn -B -ntp \
+        -Daether.connector.http.retryHandler.count=5 \
+        -Daether.connector.http.retryHandler.interval=10000 \
+        -Daether.connector.http.retryHandler.intervalMax=60000 \
+        -pl dns-server -am -Drevision="${APP_VERSION}" \
         -DskipTests package
 
 FROM eclipse-temurin:17-jre-jammy@sha256:ec72ba5962b45ae4e7f96bfb5ebf6eeb34a488b967f937c8e14f0aaec688954f
