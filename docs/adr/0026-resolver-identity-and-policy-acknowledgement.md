@@ -21,7 +21,7 @@ looking fresh.
 
 `dns-core` owns framework-free version-one records for session creation,
 server-issued leases, and policy runtime reports. Their JSON shapes are
-defined under `contracts/`. Week 19A defines these values only; it adds no HTTP
+defined under `contracts/`. identity contract defines these values only; it adds no HTTP
 route, database table, credential, or reporting thread.
 
 ### Identity and session binding
@@ -107,7 +107,7 @@ freshness policy exist:
   has a fresh current-session report in required mode, ready with a loaded
   snapshot at the published revision and enabled-rule count.
 
-Week 19A left the Admin API value at `DATA_PLANE_UNOBSERVED` because records and
+identity contract left the Admin API value at `DATA_PLANE_UNOBSERVED` because records and
 schemas alone did not observe a data plane. ADR 0029 applies this vocabulary to
 the durable reports and explicitly excludes disabled registrations.
 
@@ -121,7 +121,7 @@ can make false claims for its bound identity, but must not be able to report as
 another registered resolver.
 
 The existing shared `POLICY_SNAPSHOT_READER` credential is not a fleet
-identity. A later phase must register one machine identity per resolver and
+identity. Later integration must register one machine identity per resolver and
 grant only snapshot-read plus session/report permissions. Every session and
 report request remains authenticated so revocation takes effect immediately.
 
@@ -134,4 +134,4 @@ schemas reject unknown fields and unsafe text forms.
 
 The contract intentionally creates no operational acknowledgement yet.
 Database migrations, role changes, endpoints, report persistence, background
-delivery, freshness metrics, and fleet views remain subsequent Week 19 work.
+delivery, freshness metrics, and fleet views remain subsequent fleet reporting work.

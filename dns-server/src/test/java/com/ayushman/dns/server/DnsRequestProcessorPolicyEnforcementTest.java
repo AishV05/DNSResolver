@@ -75,7 +75,7 @@ class DnsRequestProcessorPolicyEnforcementTest {
             assertEquals(1_232, edns.udpPayloadSize());
             assertEquals(0, edns.extendedRcode());
             assertEquals(EdnsInfo.VERSION_ZERO, edns.version());
-            assertEquals(0, edns.flags());
+            assertEquals(EdnsInfo.DNSSEC_OK_FLAG, edns.flags());
             assertEquals(0, edns.options().length);
         }
 

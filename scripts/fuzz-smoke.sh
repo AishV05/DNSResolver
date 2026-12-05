@@ -31,6 +31,7 @@ cp dns-core/src/test/resources/fuzz-corpus/dns-packet/* "${FUZZ_WORK_DIR}/"
 mkdir -p dns-core/target/jazzer-artifacts
 
 "${JAVA_COMMAND}" \
+    -Xmx512m \
     -Djdk.attach.allowAttachSelf=true \
     -cp "${FUZZ_CLASSPATH}" \
     com.code_intelligence.jazzer.Jazzer \

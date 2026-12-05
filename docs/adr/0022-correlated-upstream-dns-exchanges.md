@@ -15,7 +15,7 @@ different question. Copying flags from such a response can also make this
 non-validating recursive resolver assert authority or DNSSEC validation it did
 not perform.
 
-The bounded wire decoder from ADR 0021 establishes structural safety. Week 18C
+The bounded wire decoder from ADR 0021 establishes structural safety. exchange-correlation layer
 adds exchange identity and transport deadlines before a decoded response may
 reach recursive-resolution or cache code. It does not decide whether referral
 glue, an alias chain, or an RRset is semantically eligible.
@@ -86,10 +86,10 @@ The checks reduce off-path injection and accidental response mix-ups, but they
 do not authenticate classic DNS traffic. An on-path attacker can still observe
 and alter a transaction; DNSSEC validation remains outside the project scope.
 
-Week 18D subsequently added bailiwick-aware referral and glue selection, safe
+resolver-semantics layer subsequently added bailiwick-aware referral and glue selection, safe
 no-glue resolution, relevant-answer checks, and bounded CNAME/referral
-traversal in ADR 0023. Week 18E added bounded caches, RRset-specific TTL
+traversal in ADR 0023. cache-integrity layer added bounded caches, RRset-specific TTL
 behavior, negative caching, failed-transaction isolation, and CNAME-target
-policy enforcement in ADR 0024. Passing the Week 18C exchange gate remains
+policy enforcement in ADR 0024. Passing the exchange-correlation layer exchange gate remains
 necessary but is not, by itself, permission to follow or cache every record in
 a correlated response.

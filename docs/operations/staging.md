@@ -333,7 +333,7 @@ label-matched credentials. A normal deployment requires this secret.
 
 ## One-time upgrade from a pre-fleet-metrics release
 
-An already-applied staging release created before Week 19E has neither the V5
+An already-applied staging release created before metrics-view work has neither the V5
 role nor a fleet-metrics token. Do not copy the administrator token into the
 Prometheus secret path and do not create a placeholder token. Use the explicit
 upgrade mode with the new verified candidate bundle:

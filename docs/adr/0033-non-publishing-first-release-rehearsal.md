@@ -55,7 +55,7 @@ or self-hosted runner access.
 
 The project gains an end-to-end, pre-tag proof that the code and tracked
 release machinery compose successfully without creating an external artifact.
-It closes the local Week 20 release-engineering rehearsal while preserving the
+It closes the local release rehearsal release-engineering rehearsal while preserving the
 irreversible boundary.
 
 The result is deliberately not a release authorization. Release immutability,

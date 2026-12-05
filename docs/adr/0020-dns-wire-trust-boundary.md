@@ -24,7 +24,7 @@ be called complete.
 ## Decision
 
 Adopt the [DNS data-plane threat model](../security/dns-threat-model.md) as the
-Week 18 acceptance contract. Client packets, upstream packets, referrals, and
+DNS data-plane baseline acceptance contract. Client packets, upstream packets, referrals, and
 packet-derived cache candidates remain untrusted until the validation required
 at their respective boundary succeeds. Cache membership by itself is not a
 validation step.
@@ -55,7 +55,7 @@ visited-state and work/depth bounds. Only records from a validated successful
 transaction may enter positive or negative cache state, and a failed chain
 does not leave partial cache state behind.
 
-Week 18A introduces the contract and deterministic test infrastructure:
+initial safety baseline introduces the contract and deterministic test infrastructure:
 
 1. a versioned corpus of exact malicious packets and expected dispositions;
 2. a scripted root, TLD, and authoritative hierarchy that requires no public
@@ -64,7 +64,7 @@ Week 18A introduces the contract and deterministic test infrastructure:
 
 Compression-cycle fixtures are present in 18A but are not sent directly to the
 baseline decoder in the build process, because an unbounded implementation
-could hang the test JVM. Week 18B activates deadline-bounded rejection tests as
+could hang the test JVM. wire decoder activates deadline-bounded rejection tests as
 the checked decoder lands. Later gates add response correlation, safe
 delegation and CNAME traversal, cache semantics, and complete adversarial
 integration evidence. Documentation and fixture presence are not evidence that
@@ -94,6 +94,6 @@ an exchange that a more permissive implementation might continue following;
 that is preferable to accepting unrelated data or consuming unbounded work.
 
 These controls reduce parser-denial and cache-injection risk but do not
-authenticate DNS answers. The deployment remains private, and no Week 18 work
+authenticate DNS answers. The deployment remains private, and no DNS data-plane baseline work
 may be presented as DNSSEC validation or as making the service suitable for
 public exposure.

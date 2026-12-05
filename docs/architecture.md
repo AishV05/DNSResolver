@@ -34,27 +34,27 @@ database, or a deployment tool. `dns-server` owns process lifecycle plus UDP
 and TCP client transports and depends on `dns-core`.
 
 DNS wire data crosses an explicit trust boundary at both client and upstream
-parsers. The Week 18 contract requires bounded decoding, exact upstream
+parsers. The DNS data-plane baseline contract requires bounded decoding, exact upstream
 correlation, delegation and alias validation, and cache provenance before
-packet-derived state is reused. Week 18A establishes the threat model,
-malicious-packet corpus, and deterministic hierarchy. Week 18B enforces the
+packet-derived state is reused. initial safety baseline establishes the threat model,
+malicious-packet corpus, and deterministic hierarchy. wire decoder enforces the
 wire-structure boundary with checked reads, bounded and reversible name
 decoding, exact section consumption, immutable parsed state, and canonical
-uncompressed RDATA for supported record types whose data contains names. Week
-18C gives each upstream query a full-range unpredictable transaction ID, sends
+uncompressed RDATA for supported record types whose data contains names. The
+exchange-correlation layer gives each upstream query a full-range unpredictable transaction ID, sends
 iterative queries with `RD=0`, uses connected UDP source filtering, applies the
 same exact question correlation to UDP and TCP, bounds receives and framed TCP
 reads with absolute deadlines plus a fixed UDP discard budget, and sanitizes
-flags before producing a client response. Week 18D rejects non-`IN` recursion
+flags before producing a client response. resolver-semantics layer rejects non-`IN` recursion
 and zone-transfer question types, selects only strict-descending
 bailiwick-relevant delegations, links glue to in-bailiwick NS targets, resolves
 out-of-bailiwick nameservers independently from the roots, fails over across
 eligible candidates, and follows only relevant authoritative CNAME/terminal
-answers under request-wide bounds. Week 18E stores only complete validated
+answers under request-wide bounds. cache-integrity layer stores only complete validated
 outcomes in finite LRU caches, normalizes TTLs per RRset, ages each RRset from
 a monotonic clock, derives negative lifetimes from a relevant SOA, and applies
 one captured policy view to every client-visible CNAME hop, including cache
-hits. Week 18F completes the adversarial evidence with a bounded standalone
+hits. adversarial-operations layer completes the adversarial evidence with a bounded standalone
 Jazzer gate, dnsjava interoperability checks, and fixed-cardinality parser,
 cache, upstream-rejection, failover, and alias-loop telemetry. See [the DNS data-plane
 threat model](security/dns-threat-model.md),
@@ -64,6 +64,64 @@ threat model](security/dns-threat-model.md),
 [ADR 0023](adr/0023-bailiwick-referrals-and-bounded-aliases.md),
 [ADR 0024](adr/0024-bounded-cache-and-alias-policy-integrity.md), and
 [ADR 0025](adr/0025-adversarial-proof-and-privacy-safe-observability.md).
+
+The DNSSEC contract adds a framework-free DNSSEC contract above this existing wire and
+resolver boundary. It names `DISABLED` and fail-closed `REQUIRED` modes,
+explicit `SECURE`, `INSECURE`, `BOGUS`, and `INDETERMINATE` outcomes, finite
+validation-work categories, an IANA-derived manual trust-anchor lifecycle, and
+an offline signed fixture hierarchy. The DNSSEC wire/canonical foundation adds immutable structural models
+for DS, DNSKEY, RRSIG, NSEC, and NSEC3; pointer-forbidden decoding for the
+embedded RRSIG and NSEC names; strict type bit maps; canonical DNS names and
+RRsets; and a separate validating-query shape with `DO=1` and `CD=1`.
+`UpstreamDnsClient` removes an upstream `AD` assertion after either UDP or TCP
+correlation. The ordinary `IterativeResolverEngine` still selects only its
+existing `DO=0`/`CD=0` factory, so these are offline validation foundations,
+not runtime validation. The DNSSEC cryptographic layer adds a versioned curated algorithm profile,
+strict public-key decoding, key-tag and DS checks, serial-time evaluation,
+wildcard reconstruction, and per-candidate RRSIG checks. A shareable crypto
+budget charges input bytes and signature attempts before each operation. These
+primitives alone do not establish a path to a trust anchor. The positive-chain validator adds the
+strict `IanaRootTrustAnchorLoader` for one reviewed classpath manifest and a
+bounded `DnssecPositiveChainValidator`. The loader verifies pinned RFC
+9718/IANA provenance, returns only time-active root anchors, and supports the
+reviewed KSK-2017/KSK-2024 overlap without network or RFC 5011 updates. The
+validator consumes a typed authoritative evidence graph, authenticates parent
+DS before matching and authenticating each child DNSKEY RRset, aggregates
+competing signatures with an any-valid-candidate rule, and verifies every
+bounded CNAME hop and terminal RRset. One `DnssecValidationBudget` covers key
+lookups, CNAME and delegation depth, and the existing cryptographic work.
+Secure results carry the earliest required chain expiry.
+
+The denial validator authenticates the denial zone
+through the same trust chain, verifies signed NSEC/NSEC3 exact-name,
+name-error, wildcard, and no-DS proofs, and charges every NSEC3 hash to the
+shared request budget. Positive wildcard chains require the matching denial
+before becoming secure. Validation-specific positive and negative cache APIs
+retain finite proof provenance and cap ordinary TTLs at cryptographic expiry;
+`DnssecResponseProjector` implements the fail-closed `AD`/`CD`/`DO` matrix.
+
+DNSSEC runtime evidence integration now supplies a bounded authoritative evidence adapter, wires the
+positive-chain validator behind the resolver's explicit `REQUIRED` mode, and
+projects `AD`/`CD`/`DO` from one request-local validation result. The default
+`DISABLED` path is unchanged. Negative responses, CNAME-to-negative assembly,
+and selected-signature cache normalization remain fail-closed and are not
+claimed as runtime `SECURE`; malformed or incomplete evidence yields
+`SERVFAIL` for checking clients. The contract and foundations are described by
+[ADR 0034](adr/0034-dnssec-validation-contract.md),
+[ADR 0035](adr/0035-strict-dnssec-wire-and-canonical-query-foundations.md),
+[ADR 0036](adr/0036-bounded-dnssec-cryptographic-primitives.md),
+[ADR 0037](adr/0037-pinned-trust-anchors-and-positive-dnssec-chains.md),
+[ADR 0038](adr/0038-authenticated-denial-cache-and-client-dnssec-state.md), and
+the
+[v1 algorithm manifest](security/dnssec-algorithm-profile-v1.md).
+
+The DNS packet parser now treats those five known DNSSEC RDATA formats as
+structured untrusted input. It can therefore reject malformed fields that the
+pre-validation parser carried opaquely, even though validation is not enabled.
+Unknown numeric algorithm, digest, and hash identifiers remain representable.
+This global check supplies bounded, compression-independent objects to later
+boundaries; it does not choose an algorithm, interpret a proof, or authenticate an
+answer.
 
 After parsing and EDNS-version handling, `dns-server` accepts exactly one
 standard class-`IN` question for recursive work. Other QCLASS values and

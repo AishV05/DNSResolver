@@ -81,7 +81,7 @@ dedicated machine identity so every associated token becomes unusable.
 Re-enabling retains history and generation, re-enables that identity, and
 requires a new boot/session before the resolver can converge again.
 
-No schema migration is needed: the Week 19B tables already retain registration
+No schema migration is needed: the policy receiver tables already retain registration
 membership, active-session fencing, report payload, and server receipt time.
 
 ## Trust boundary
@@ -95,7 +95,7 @@ error text are absent from fleet responses.
 
 DNS readiness remains independent of aggregate fleet convergence. The
 authenticated Admin fleet endpoint remains the resolver-specific diagnostic.
-Week 19E adds a separately scoped scrape identity and a curated,
+metrics view adds a separately scoped scrape identity and a curated,
 fixed-cardinality aggregate endpoint; see ADR 0030. It does not expose member
 details or make fleet convergence part of DNS readiness.
 

@@ -1,9 +1,13 @@
 package com.ayushman.dns.cache;
 
+import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.function.LongSupplier;
 
+import com.ayushman.dns.dnssec.DnssecCacheProvenance;
+import com.ayushman.dns.dnssec.DnssecProofKind;
 import com.ayushman.dns.protocol.DnsMessage;
 import com.ayushman.dns.protocol.DnsQuestion;
 import com.ayushman.dns.resolver.ResolverObserver;
@@ -76,8 +80,70 @@ public final class DnsCache {
         return CacheRecordSupport.age(entry.data(), entry.elapsedSeconds(now));
     }
 
+    /** Returns only data inserted with successful DNSSEC provenance. */
+    public synchronized DnssecCachedData getValidated(DnsQuestion question) {
+        CacheKey key = CacheKey.from(question);
+        PositiveCacheEntry entry = entries.get(key);
+        if (entry == null || entry.provenance() == null) {
+            observer.cacheLookup(ResolverObserver.CacheKind.POSITIVE, false);
+            return null;
+        }
+        long now = ticker.getAsLong();
+        if (entry.expired(now)) {
+            entries.remove(key);
+            observer.cacheLookup(ResolverObserver.CacheKind.POSITIVE, false);
+            return null;
+        }
+        observer.cacheLookup(ResolverObserver.CacheKind.POSITIVE, true);
+        return new DnssecCachedData(
+                CacheRecordSupport.age(
+                        entry.data(),
+                        entry.elapsedSeconds(now)
+                ),
+                entry.provenance()
+        );
+    }
+
     public boolean put(DnsQuestion question, DnsMessage response) {
-        return putWithMaximumTtl(question, response, maximumTtlSeconds);
+        return putWithMaximumTtl(
+                question,
+                response,
+                maximumTtlSeconds,
+                null
+        );
+    }
+
+    /**
+     * Inserts only authenticated data and caps its lifetime at proof expiry.
+     */
+    public boolean putValidated(
+            DnsQuestion question,
+            DnsMessage response,
+            DnssecCacheProvenance provenance,
+            Instant now
+    ) {
+        if (provenance == null || now == null) {
+            return false;
+        }
+        DnssecProofKind kind = provenance.proofKind();
+        if (kind != DnssecProofKind.POSITIVE_CHAIN
+                && kind != DnssecProofKind.NSEC_INSECURE_DELEGATION
+                && kind != DnssecProofKind.NSEC3_INSECURE_DELEGATION) {
+            return false;
+        }
+        long proofSeconds = proofLifetimeSeconds(
+                now,
+                provenance.cryptographicExpiry()
+        );
+        if (proofSeconds <= 0) {
+            return false;
+        }
+        return putWithMaximumTtl(
+                question,
+                response,
+                Math.min(maximumTtlSeconds, proofSeconds),
+                provenance
+        );
     }
 
     /** Compatibility overload; the supplied TTL acts as an additional cap. */
@@ -89,14 +155,16 @@ public final class DnsCache {
         return putWithMaximumTtl(
                 question,
                 response,
-                Math.min(maximumTtlSeconds, Math.max(ttlSeconds, 0))
+                Math.min(maximumTtlSeconds, Math.max(ttlSeconds, 0)),
+                null
         );
     }
 
     private synchronized boolean putWithMaximumTtl(
             DnsQuestion question,
             DnsMessage response,
-            long ttlCap
+            long ttlCap,
+            DnssecCacheProvenance provenance
     ) {
         if (question == null || response == null || ttlCap <= 0) {
             return false;
@@ -128,7 +196,8 @@ public final class DnsCache {
                         data,
                         now,
                         CacheRecordSupport.durationNanos(minimumTtl),
-                        minimumTtl
+                        minimumTtl,
+                        provenance
                 )
         );
         return true;
@@ -165,5 +234,16 @@ public final class DnsCache {
             return 0;
         }
         return entry.remainingTtl(now);
+    }
+
+    private long proofLifetimeSeconds(Instant now, Instant expiry) {
+        if (!expiry.isAfter(now)) {
+            return 0;
+        }
+        try {
+            return Duration.between(now, expiry).getSeconds();
+        } catch (ArithmeticException overflow) {
+            return Long.MAX_VALUE;
+        }
     }
 }

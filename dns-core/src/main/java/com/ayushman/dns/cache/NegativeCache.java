@@ -1,10 +1,18 @@
 package com.ayushman.dns.cache;
 
+import java.time.Duration;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.LongSupplier;
 
+import com.ayushman.dns.dnssec.DnssecCacheProvenance;
+import com.ayushman.dns.dnssec.DnssecProofKind;
+import com.ayushman.dns.dnssec.DnssecRdataCodec;
+import com.ayushman.dns.dnssec.DnssecStatus;
+import com.ayushman.dns.dnssec.RrsigRecordData;
 import com.ayushman.dns.protocol.DnsHeader;
 import com.ayushman.dns.protocol.DnsMessage;
 import com.ayushman.dns.protocol.DnsQuestion;
@@ -15,6 +23,9 @@ import com.ayushman.dns.resolver.ResolverObserver;
 public final class NegativeCache {
 
     private static final int TYPE_SOA = 6;
+    private static final int TYPE_RRSIG = 46;
+    private static final int TYPE_NSEC = 47;
+    private static final int TYPE_NSEC3 = 50;
     private static final int RCODE_MASK = 0x000F;
     private static final int AUTHORITATIVE_ANSWER_FLAG = 0x0400;
 
@@ -94,6 +105,35 @@ public final class NegativeCache {
         return new NegativeCacheEntry(aged, remaining);
     }
 
+    /** Returns only a negative response inserted with authenticated denial. */
+    public synchronized DnssecCachedNegativeResponse getValidated(
+            DnsQuestion question,
+            NegativeCacheType type
+    ) {
+        NegativeCacheKey key = key(question, type);
+        StoredEntry stored = entries.get(key);
+        if (stored == null || stored.provenance() == null) {
+            observer.cacheLookup(ResolverObserver.CacheKind.NEGATIVE, false);
+            return null;
+        }
+        long now = ticker.getAsLong();
+        if (now - stored.cachedAtNanos() >= stored.lifetimeNanos()) {
+            entries.remove(key);
+            observer.cacheLookup(ResolverObserver.CacheKind.NEGATIVE, false);
+            return null;
+        }
+        long elapsedNanos = now - stored.cachedAtNanos();
+        long elapsed = elapsedNanos <= 0
+                ? 0
+                : elapsedNanos / 1_000_000_000L;
+        long remaining = Math.max(stored.ttlSeconds() - elapsed, 0);
+        observer.cacheLookup(ResolverObserver.CacheKind.NEGATIVE, true);
+        return new DnssecCachedNegativeResponse(
+                ageNegativeResponse(stored.response(), remaining),
+                stored.provenance()
+        );
+    }
+
     /** Stores only a validated SOA-backed NXDOMAIN or NODATA outcome. */
     public synchronized boolean put(
             DnsQuestion question,
@@ -126,7 +166,77 @@ public final class NegativeCache {
         }
 
         DnsMessage normalized = negativeResponse(response, soa, ttl);
-        store(key(question, type), normalized, ttl);
+        store(key(question, type), normalized, ttl, null);
+        return true;
+    }
+
+    /**
+     * Stores one authenticated NSEC/NSEC3 negative outcome. Its lifetime is
+     * bounded by the SOA negative TTL, proof RR TTLs, and proof expiration.
+     */
+    public synchronized boolean putValidated(
+            DnsQuestion question,
+            NegativeCacheType type,
+            DnsMessage response,
+            DnssecCacheProvenance provenance,
+            Instant now
+    ) {
+        if (question == null || type == null || response == null
+                || provenance == null || now == null
+                || provenance.status() != DnssecStatus.SECURE
+                || (provenance.proofKind() != DnssecProofKind.NSEC_DENIAL
+                        && provenance.proofKind()
+                                != DnssecProofKind.NSEC3_DENIAL)
+                || !response.answers().isEmpty()
+                || (response.header().flags()
+                        & AUTHORITATIVE_ANSWER_FLAG) == 0) {
+            return false;
+        }
+        int rcode = response.header().flags() & RCODE_MASK;
+        if ((type == NegativeCacheType.NXDOMAIN && rcode != 3)
+                || (type == NegativeCacheType.NODATA && rcode != 0)) {
+            return false;
+        }
+        DnsRecord soa = findSoa(response, question);
+        if (soa == null) {
+            return false;
+        }
+
+        long proofSeconds = proofLifetimeSeconds(
+                now,
+                provenance.cryptographicExpiry()
+        );
+        if (proofSeconds <= 0) {
+            return false;
+        }
+        long ttl = Math.min(
+                Math.min(SoaRecordUtil.negativeTtl(soa), maximumTtlSeconds),
+                proofSeconds
+        );
+        List<DnsRecord> authorities = validatedAuthorities(
+                response,
+                ttl,
+                provenance.proofKind(),
+                soa
+        );
+        if (authorities == null) {
+            return false;
+        }
+        for (DnsRecord authority : authorities) {
+            ttl = Math.min(ttl, authority.ttl());
+        }
+        if (ttl <= 0) {
+            return false;
+        }
+        long finalTtl = ttl;
+        List<DnsRecord> normalized = authorities.stream()
+                .map(record -> CacheRecordSupport.copyWithTtl(
+                        record,
+                        finalTtl
+                ))
+                .toList();
+        DnsMessage stored = negativeResponse(response, normalized);
+        store(key(question, type), stored, finalTtl, provenance);
         return true;
     }
 
@@ -194,7 +304,8 @@ public final class NegativeCache {
     private void store(
             NegativeCacheKey key,
             DnsMessage response,
-            long ttl
+            long ttl,
+            DnssecCacheProvenance provenance
     ) {
         if (!entries.containsKey(key) && entries.size() >= maximumEntries) {
             Map.Entry<NegativeCacheKey, StoredEntry> eldest =
@@ -209,7 +320,8 @@ public final class NegativeCache {
                         response,
                         now,
                         CacheRecordSupport.durationNanos(ttl),
-                        ttl
+                        ttl,
+                        provenance
                 )
         );
     }
@@ -288,6 +400,151 @@ public final class NegativeCache {
         );
     }
 
+    private DnsMessage negativeResponse(
+            DnsMessage source,
+            List<DnsRecord> authorities
+    ) {
+        DnsHeader header = new DnsHeader(
+                source.header().id(),
+                source.header().flags(),
+                source.questions().size(),
+                0,
+                authorities.size(),
+                0
+        );
+        return new DnsMessage(
+                header,
+                source.questions(),
+                List.of(),
+                authorities,
+                List.of()
+        );
+    }
+
+    private List<DnsRecord> validatedAuthorities(
+            DnsMessage response,
+            long ttlCap,
+            DnssecProofKind proofKind,
+            DnsRecord soa
+    ) {
+        int requiredDenialType = proofKind == DnssecProofKind.NSEC_DENIAL
+                ? TYPE_NSEC
+                : TYPE_NSEC3;
+        CanonicalDnsName soaOwner;
+        try {
+            soaOwner = CanonicalDnsName.from(soa.name());
+        } catch (IllegalArgumentException malformed) {
+            return null;
+        }
+
+        List<DnsRecord> denials = new ArrayList<>();
+        for (DnsRecord authority : response.authorities()) {
+            if (authority.type() != requiredDenialType) {
+                continue;
+            }
+            if (authority.qclass() != soa.qclass()) {
+                return null;
+            }
+            try {
+                CanonicalDnsName owner = CanonicalDnsName.from(
+                        authority.name()
+                );
+                if (!owner.isAtOrBelow(soaOwner)) {
+                    return null;
+                }
+                DnssecRdataCodec.decode(
+                        requiredDenialType,
+                        authority.rdata()
+                );
+            } catch (RuntimeException malformed) {
+                return null;
+            }
+            denials.add(authority);
+        }
+        if (denials.isEmpty()) {
+            return null;
+        }
+
+        List<ParsedSignature> parsedSignatures = new ArrayList<>();
+        boolean soaSignature = false;
+        for (DnsRecord authority : response.authorities()) {
+            if (authority.type() != TYPE_RRSIG) {
+                continue;
+            }
+            if (authority.qclass() != soa.qclass()) {
+                return null;
+            }
+            RrsigRecordData signature;
+            CanonicalDnsName owner;
+            try {
+                signature = (RrsigRecordData) DnssecRdataCodec.decode(
+                        TYPE_RRSIG,
+                        authority.rdata()
+                );
+                owner = CanonicalDnsName.from(authority.name());
+            } catch (RuntimeException malformed) {
+                return null;
+            }
+            boolean coversSoa = signature.typeCovered() == TYPE_SOA
+                    && owner.equals(soaOwner);
+            boolean potentiallyCoversDenial = signature.typeCovered()
+                    == requiredDenialType;
+            if (!coversSoa && !potentiallyCoversDenial) {
+                continue;
+            }
+            soaSignature |= coversSoa;
+            parsedSignatures.add(new ParsedSignature(
+                    authority,
+                    signature.typeCovered(),
+                    owner
+            ));
+        }
+        if (!soaSignature) {
+            return null;
+        }
+
+        List<DnsRecord> coveredDenials = denials.stream()
+                .filter(record -> parsedSignatures.stream().anyMatch(
+                        signature -> signature.typeCovered()
+                                == requiredDenialType
+                                && signature.owner().equals(
+                                        CanonicalDnsName.from(record.name())
+                                )
+                ))
+                .toList();
+        if (coveredDenials.isEmpty()) {
+            return null;
+        }
+        List<DnsRecord> signatures = parsedSignatures.stream()
+                .filter(signature -> (signature.typeCovered() == TYPE_SOA
+                        && signature.owner().equals(soaOwner))
+                        || (signature.typeCovered() == requiredDenialType
+                        && coveredDenials.stream().anyMatch(
+                                record -> signature.owner().equals(
+                                        CanonicalDnsName.from(record.name())
+                                )
+                        )))
+                .map(ParsedSignature::record)
+                .toList();
+
+        List<DnsRecord> selected = new ArrayList<>();
+        selected.add(soa);
+        selected.addAll(coveredDenials);
+        selected.addAll(signatures);
+        List<DnsRecord> bounded = new ArrayList<>(selected.size());
+        for (DnsRecord authority : selected) {
+            long ttl = CacheRecordSupport.effectiveTtl(
+                    authority.ttl(),
+                    ttlCap
+            );
+            if (ttl <= 0) {
+                return null;
+            }
+            bounded.add(CacheRecordSupport.copyWithTtl(authority, ttl));
+        }
+        return List.copyOf(bounded);
+    }
+
     private DnsMessage ageNegativeResponse(
             DnsMessage source,
             long remainingTtl
@@ -307,11 +564,30 @@ public final class NegativeCache {
         );
     }
 
+    private long proofLifetimeSeconds(Instant now, Instant expiry) {
+        if (!expiry.isAfter(now)) {
+            return 0;
+        }
+        try {
+            return Duration.between(now, expiry).getSeconds();
+        } catch (ArithmeticException overflow) {
+            return Long.MAX_VALUE;
+        }
+    }
+
     private record StoredEntry(
             DnsMessage response,
             long cachedAtNanos,
             long lifetimeNanos,
-            long ttlSeconds
+            long ttlSeconds,
+            DnssecCacheProvenance provenance
+    ) {
+    }
+
+    private record ParsedSignature(
+            DnsRecord record,
+            int typeCovered,
+            CanonicalDnsName owner
     ) {
     }
 }

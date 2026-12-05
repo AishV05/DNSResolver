@@ -19,4 +19,9 @@ public record DnsRecord(
     public byte[] rdata() {
         return rdata.clone();
     }
+
+    /** Returns the RDATA length without allocating a defensive copy. */
+    public int rdataLength() {
+        return rdata.length;
+    }
 }

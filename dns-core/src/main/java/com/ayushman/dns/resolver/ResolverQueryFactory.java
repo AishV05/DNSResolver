@@ -14,6 +14,8 @@ public final class ResolverQueryFactory {
     public static final int UPSTREAM_UDP_PAYLOAD_SIZE = 1_232;
     static final int TRANSACTION_ID_BOUND = 1 << 16;
 
+    private static final int CHECKING_DISABLED_FLAG = 0x0010;
+
     private static final SecureRandom TRANSACTION_ID_RANDOM = new SecureRandom();
 
     private ResolverQueryFactory() {}
@@ -21,12 +23,49 @@ public final class ResolverQueryFactory {
     public static DnsMessage create(
             DnsQuestion question
     ) {
-        return create(question, TRANSACTION_ID_RANDOM);
+        return create(
+                question,
+                TRANSACTION_ID_RANDOM,
+                false
+        );
+    }
+
+    public static DnsMessage createForDnssecValidation(
+            DnsQuestion question
+    ) {
+        return create(
+                question,
+                TRANSACTION_ID_RANDOM,
+                true
+        );
     }
 
     static DnsMessage create(
             DnsQuestion question,
             SecureRandom transactionIdRandom
+    ) {
+        return create(
+                question,
+                transactionIdRandom,
+                false
+        );
+    }
+
+    static DnsMessage createForDnssecValidation(
+            DnsQuestion question,
+            SecureRandom transactionIdRandom
+    ) {
+        return create(
+                question,
+                transactionIdRandom,
+                true
+        );
+    }
+
+    private static DnsMessage create(
+            DnsQuestion question,
+            SecureRandom transactionIdRandom,
+            boolean dnssecValidation
     ) {
         Objects.requireNonNull(question, "question");
         Objects.requireNonNull(transactionIdRandom, "transactionIdRandom");
@@ -44,7 +83,9 @@ public final class ResolverQueryFactory {
         DnsHeader header =
                 new DnsHeader(
                         transactionId,
-                        0,
+                        dnssecValidation
+                                ? CHECKING_DISABLED_FLAG
+                                : 0,
                         1,
                         0,
                         0,
@@ -61,7 +102,9 @@ public final class ResolverQueryFactory {
                         UPSTREAM_UDP_PAYLOAD_SIZE,
                         0,
                         0,
-                        0,
+                        dnssecValidation
+                                ? EdnsInfo.DNSSEC_OK_FLAG
+                                : 0,
                         new byte[0]
                 )
         );

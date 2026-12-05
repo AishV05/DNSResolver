@@ -206,7 +206,7 @@ if [[ "${USE_BOOTSTRAP}" == true ]]; then
     # The resolver is deliberately REQUIRED/fail-closed, so initialize the
     # identity store and create its least-privilege reader credential before
     # starting the full stack. The bootstrap overlay is removed immediately
-    # after this phase; the raw reader token remains only in the host secret
+    # after this scope; the raw reader token remains only in the host secret
     # file mounted into dns-server.
     staging_compose up \
         --detach \

@@ -3,6 +3,13 @@ package com.ayushman.dns.protocol;
 import java.nio.ByteBuffer;
 import java.util.Arrays;
 
+import com.ayushman.dns.dnssec.DnskeyRecordData;
+import com.ayushman.dns.dnssec.DnssecRdataCodec;
+import com.ayushman.dns.dnssec.DsRecordData;
+import com.ayushman.dns.dnssec.Nsec3RecordData;
+import com.ayushman.dns.dnssec.NsecRecordData;
+import com.ayushman.dns.dnssec.RrsigRecordData;
+
 /**
  * Normalizes the RDATA of records whose fields contain DNS names.
  *
@@ -149,10 +156,94 @@ public final class DnsRdataCodec {
                             NXT_MINIMUM_BITMAP_BYTES,
                             "NXT type bitmap"
                     );
+            case DsRecordData.RECORD_TYPE,
+                    RrsigRecordData.RECORD_TYPE,
+                    NsecRecordData.RECORD_TYPE,
+                    DnskeyRecordData.RECORD_TYPE,
+                    Nsec3RecordData.RECORD_TYPE ->
+                    normalizeDnssec(
+                            recordType,
+                            packet,
+                            rdataOffset,
+                            rdataEnd
+                    );
             default -> NormalizedRdata.opaque(
                     Arrays.copyOfRange(packet, rdataOffset, rdataEnd)
             );
         };
+    }
+
+    /**
+     * Returns the DNSSEC canonical form of detached, structurally valid
+     * RDATA. Embedded domain names are expanded and ASCII-folded for the
+     * record types identified by RFC 4034 and RFC 6840.
+     */
+    public static byte[] canonicalize(int recordType, byte[] rdata) {
+        if (rdata == null) {
+            throw new DnsFormatException("DNS RDATA must not be null");
+        }
+        byte[] canonical = normalize(
+                recordType,
+                rdata,
+                0,
+                rdata.length
+        ).wireData();
+
+        switch (recordType) {
+            case TYPE_NS, TYPE_MD, TYPE_MF, TYPE_CNAME, TYPE_MB, TYPE_MG,
+                    TYPE_MR, TYPE_PTR, TYPE_DNAME ->
+                    requireCanonicalEnd(
+                            foldUncompressedName(canonical, 0),
+                            canonical.length
+                    );
+            case TYPE_MINFO, TYPE_RP -> {
+                int position = foldUncompressedName(canonical, 0);
+                position = foldUncompressedName(canonical, position);
+                requireCanonicalEnd(position, canonical.length);
+            }
+            case TYPE_MX, TYPE_AFSDB, TYPE_RT, TYPE_KX ->
+                    requireCanonicalEnd(
+                            foldUncompressedName(canonical, 2),
+                            canonical.length
+                    );
+            case TYPE_PX -> {
+                int position = foldUncompressedName(canonical, 2);
+                position = foldUncompressedName(canonical, position);
+                requireCanonicalEnd(position, canonical.length);
+            }
+            case TYPE_SOA -> {
+                int position = foldUncompressedName(canonical, 0);
+                position = foldUncompressedName(canonical, position);
+                requireCanonicalEnd(
+                        position + SOA_INTEGER_BYTES,
+                        canonical.length
+                );
+            }
+            case TYPE_SIG, RrsigRecordData.RECORD_TYPE ->
+                    foldUncompressedName(canonical, SIG_FIXED_FIELD_BYTES);
+            case TYPE_NXT -> foldUncompressedName(canonical, 0);
+            case TYPE_SRV -> requireCanonicalEnd(
+                    foldUncompressedName(canonical, 6),
+                    canonical.length
+            );
+            case TYPE_NAPTR -> {
+                int position = 4;
+                position = skipCanonicalCharacterString(canonical, position);
+                position = skipCanonicalCharacterString(canonical, position);
+                position = skipCanonicalCharacterString(canonical, position);
+                requireCanonicalEnd(
+                        foldUncompressedName(canonical, position),
+                        canonical.length
+                );
+            }
+            case TYPE_A6 -> canonicalizeA6Name(canonical);
+            // RFC 6840 section 5.1 explicitly preserves the case of the
+            // NSEC Next Domain Name. Other types contain no canonicalized
+            // embedded domain name understood by this codec.
+            default -> {
+            }
+        }
+        return canonical;
     }
 
     public static boolean normalizesNameData(int recordType) {
@@ -177,7 +268,101 @@ public final class DnsRdataCodec {
                 || recordType == TYPE_NAPTR
                 || recordType == TYPE_KX
                 || recordType == TYPE_A6
-                || recordType == TYPE_DNAME;
+                || recordType == TYPE_DNAME
+                || recordType == RrsigRecordData.RECORD_TYPE
+                || recordType == NsecRecordData.RECORD_TYPE;
+    }
+
+    private static int foldUncompressedName(byte[] wireData, int offset) {
+        int position = offset;
+        int expandedLength = 1;
+
+        while (true) {
+            if (position < 0 || position >= wireData.length) {
+                throw malformed("canonical DNS name is truncated");
+            }
+            int labelOffset = position;
+            int length = wireData[position++] & 0xFF;
+            if ((length & 0xC0) != 0) {
+                throw malformed(
+                        "canonical DNS name contains compression or a reserved"
+                                + " label form at offset " + labelOffset
+                );
+            }
+            if (length == 0) {
+                return position;
+            }
+            if (length > wireData.length - position) {
+                throw malformed("canonical DNS name label is truncated");
+            }
+            expandedLength += length + 1;
+            if (expandedLength > MAX_NAME_WIRE_LENGTH) {
+                throw malformed("canonical DNS name exceeds 255 wire bytes");
+            }
+
+            for (int index = 0; index < length; index++) {
+                int value = wireData[position + index] & 0xFF;
+                if (value >= 'A' && value <= 'Z') {
+                    wireData[position + index] = (byte) (value + ('a' - 'A'));
+                }
+            }
+            position += length;
+        }
+    }
+
+    private static int skipCanonicalCharacterString(
+            byte[] wireData,
+            int offset
+    ) {
+        if (offset < 0 || offset >= wireData.length) {
+            throw malformed("canonical character-string is truncated");
+        }
+        int length = wireData[offset] & 0xFF;
+        int end = offset + 1 + length;
+        if (end > wireData.length) {
+            throw malformed("canonical character-string is truncated");
+        }
+        return end;
+    }
+
+    private static void canonicalizeA6Name(byte[] wireData) {
+        if (wireData.length == 0) {
+            throw malformed("A6 prefix length is truncated");
+        }
+        int prefixLength = wireData[0] & 0xFF;
+        int suffixLength = (128 - prefixLength + 7) / 8;
+        int position = 1 + suffixLength;
+        if (prefixLength == 0) {
+            requireCanonicalEnd(position, wireData.length);
+            return;
+        }
+        requireCanonicalEnd(
+                foldUncompressedName(wireData, position),
+                wireData.length
+        );
+    }
+
+    private static void requireCanonicalEnd(int position, int end) {
+        if (position != end) {
+            throw malformed("canonical RDATA field layout is inconsistent");
+        }
+    }
+
+    private static NormalizedRdata normalizeDnssec(
+            int recordType,
+            byte[] packet,
+            int rdataOffset,
+            int rdataEnd
+    ) {
+        byte[] detached = Arrays.copyOfRange(
+                packet,
+                rdataOffset,
+                rdataEnd
+        );
+        byte[] normalized = DnssecRdataCodec.encode(
+                DnssecRdataCodec.decode(recordType, detached)
+        );
+        return NormalizedRdata.validated(normalized);
     }
 
     private static NormalizedRdata normalizeFixedLength(

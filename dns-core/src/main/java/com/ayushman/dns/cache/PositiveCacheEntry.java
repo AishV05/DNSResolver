@@ -1,11 +1,14 @@
 package com.ayushman.dns.cache;
 
+import com.ayushman.dns.dnssec.DnssecCacheProvenance;
+
 /** Internal monotonic-clock entry for one complete positive outcome. */
 record PositiveCacheEntry(
         CachedDnsData data,
         long cachedAtNanos,
         long lifetimeNanos,
-        long minimumTtlSeconds
+        long minimumTtlSeconds,
+        DnssecCacheProvenance provenance
 ) {
     boolean expired(long nowNanos) {
         return nowNanos - cachedAtNanos >= lifetimeNanos;

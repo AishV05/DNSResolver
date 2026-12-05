@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-Weeks 18A through 18E established bounded wire parsing, exact upstream
+The resolver's safety work established bounded wire parsing, exact upstream
 correlation, bailiwick-aware recursion, bounded alias traversal, finite caches,
 and request-scoped alias policy. Those controls need repeatable adversarial
 evidence and operational signals. A resolver can otherwise reject unsafe data

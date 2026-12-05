@@ -1,6 +1,7 @@
 package com.ayushman.dns.resolver;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -167,6 +168,156 @@ public class UpstreamDnsClientTest {
                 assertEquals(1_232, edns.udpPayloadSize());
                 assertEquals(0, edns.version());
                 assertEquals(0, edns.flags());
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+    }
+
+    @Test
+    void shouldSendDnssecValidationFlagsAndIgnoreUdpAuthenticatedData()
+            throws Exception {
+
+        InetAddress loopback =
+                InetAddress.getByName(LOOPBACK_ADDRESS);
+
+        try (DatagramSocket server =
+                new DatagramSocket(0, loopback)) {
+
+            ExecutorService executor =
+                    Executors.newSingleThreadExecutor();
+
+            try {
+                AtomicReference<DnsMessage> receivedQuery =
+                        new AtomicReference<>();
+
+                Future<?> responseTask =
+                        executor.submit(() -> {
+                            DatagramPacket requestPacket =
+                                    receiveUdp(server);
+
+                            DnsMessage request =
+                                    parseUdpPacket(requestPacket);
+
+                            receivedQuery.set(request);
+
+                            sendUdpResponse(
+                                    server,
+                                    requestPacket,
+                                    withHeaderFlags(
+                                            withEdns(
+                                                    createAnswerResponse(
+                                                            request
+                                                    ),
+                                                    0,
+                                                    0,
+                                                    EdnsInfo.DNSSEC_OK_FLAG
+                                            ),
+                                            0x81B0
+                                    )
+                            );
+                        });
+
+                UpstreamDnsClient client =
+                        new UpstreamDnsClient(
+                                500,
+                                1,
+                                server.getLocalPort()
+                        );
+
+                DnsMessage response =
+                        client.query(
+                                LOOPBACK_ADDRESS,
+                                createDnssecValidationQuery()
+                        );
+
+                responseTask.get(2, TimeUnit.SECONDS);
+
+                DnsMessage request = receivedQuery.get();
+                EdnsInfo requestEdns = request.edns().orElseThrow();
+
+                assertEquals(0x0010, request.header().flags());
+                assertFalse((request.header().flags() & 0x0020) != 0);
+                assertEquals(EdnsInfo.VERSION_ZERO, requestEdns.version());
+                assertEquals(
+                        EdnsInfo.DNSSEC_OK_FLAG,
+                        requestEdns.flags()
+                );
+                assertTrue(requestEdns.dnssecOk());
+                assertEquals(0, requestEdns.options().length);
+                assertEquals(0x8190, response.header().flags());
+                assertFalse((response.header().flags() & 0x0020) != 0);
+                assertEquals(1, response.answers().size());
+                assertTrue(response.edns().orElseThrow().dnssecOk());
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+    }
+
+    @Test
+    void shouldPreserveOrdinaryQueryFlagsWhileIgnoringUpstreamAd()
+            throws Exception {
+
+        InetAddress loopback =
+                InetAddress.getByName(LOOPBACK_ADDRESS);
+
+        try (DatagramSocket server =
+                new DatagramSocket(0, loopback)) {
+
+            ExecutorService executor =
+                    Executors.newSingleThreadExecutor();
+
+            try {
+                AtomicReference<DnsMessage> receivedQuery =
+                        new AtomicReference<>();
+
+                Future<?> responseTask =
+                        executor.submit(() -> {
+                            DatagramPacket requestPacket =
+                                    receiveUdp(server);
+                            DnsMessage request =
+                                    parseUdpPacket(requestPacket);
+
+                            receivedQuery.set(request);
+
+                            sendUdpResponse(
+                                    server,
+                                    requestPacket,
+                                    withHeaderFlags(
+                                            createAnswerResponse(request),
+                                            0x81A0
+                                    )
+                            );
+                        });
+
+                UpstreamDnsClient client =
+                        new UpstreamDnsClient(
+                                500,
+                                1,
+                                server.getLocalPort()
+                        );
+
+                DnsMessage response =
+                        client.query(
+                                LOOPBACK_ADDRESS,
+                                ResolverQueryFactory.create(
+                                        new DnsQuestion(
+                                                "example.com",
+                                                1,
+                                                1
+                                        )
+                                )
+                        );
+
+                responseTask.get(2, TimeUnit.SECONDS);
+
+                DnsMessage request = receivedQuery.get();
+
+                assertEquals(0, request.header().flags());
+                assertEquals(0, request.edns().orElseThrow().flags());
+                assertEquals(0x8180, response.header().flags());
+                assertFalse((response.header().flags() & 0x0020) != 0);
             } finally {
                 executor.shutdownNow();
             }
@@ -816,6 +967,114 @@ public class UpstreamDnsClientTest {
     }
 
     @Test
+    void shouldKeepDnssecValidationFlagsAcrossTcpFallbackAndIgnoreAd()
+            throws Exception {
+
+        InetAddress loopback =
+                InetAddress.getByName(LOOPBACK_ADDRESS);
+
+        try (DatagramSocket udpServer =
+                new DatagramSocket(0, loopback);
+                ServerSocket tcpServer =
+                        new ServerSocket(
+                                udpServer.getLocalPort(),
+                                10,
+                                loopback
+                        )) {
+
+            ExecutorService executor =
+                    Executors.newFixedThreadPool(2);
+
+            try {
+                AtomicReference<DnsMessage> udpQuery =
+                        new AtomicReference<>();
+                AtomicReference<DnsMessage> tcpQuery =
+                        new AtomicReference<>();
+
+                Future<?> udpTask =
+                        executor.submit(() -> {
+                            DatagramPacket requestPacket =
+                                    receiveUdp(udpServer);
+                            DnsMessage request =
+                                    parseUdpPacket(requestPacket);
+
+                            udpQuery.set(request);
+
+                            sendUdpResponse(
+                                    udpServer,
+                                    requestPacket,
+                                    withHeaderFlags(
+                                            createTruncatedResponse(request),
+                                            0x8230
+                                    )
+                            );
+                        });
+
+                Future<?> tcpTask =
+                        executor.submit(() -> {
+                            try (Socket connection = tcpServer.accept()) {
+                                DnsMessage request =
+                                        readTcpQuery(connection);
+
+                                tcpQuery.set(request);
+
+                                byte[] responseData =
+                                        DnsPacketWriter.buildResponse(
+                                                withHeaderFlags(
+                                                        withEdns(
+                                                                createAnswerResponse(
+                                                                        request
+                                                                ),
+                                                                0,
+                                                                0,
+                                                                EdnsInfo.DNSSEC_OK_FLAG
+                                                        ),
+                                                        0x81B0
+                                                )
+                                        );
+
+                                DataOutputStream output =
+                                        new DataOutputStream(
+                                                connection.getOutputStream()
+                                        );
+
+                                output.writeShort(responseData.length);
+                                output.write(responseData);
+                                output.flush();
+                            } catch (Exception e) {
+                                throw new RuntimeException(e);
+                            }
+                        });
+
+                UpstreamDnsClient client =
+                        new UpstreamDnsClient(
+                                500,
+                                1,
+                                udpServer.getLocalPort()
+                        );
+
+                DnsMessage response =
+                        client.query(
+                                LOOPBACK_ADDRESS,
+                                createDnssecValidationQuery()
+                        );
+
+                udpTask.get(2, TimeUnit.SECONDS);
+                tcpTask.get(2, TimeUnit.SECONDS);
+
+                assertDnssecValidationQuery(udpQuery.get());
+                assertDnssecValidationQuery(tcpQuery.get());
+                assertEquals(0x8190, response.header().flags());
+                assertFalse((response.header().flags() & 0x0020) != 0);
+                assertEquals(1, response.answers().size());
+                assertTrue(response.edns().orElseThrow().dnssecOk());
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+    }
+
+    @Test
     void shouldValidateTcpCorrelationAndExactLengthFraming()
             throws Exception {
 
@@ -1255,6 +1514,16 @@ public class UpstreamDnsClientTest {
         );
     }
 
+    private static DnsMessage createDnssecValidationQuery() {
+        return ResolverQueryFactory.createForDnssecValidation(
+                new DnsQuestion(
+                        "example.com",
+                        1,
+                        1
+                )
+        );
+    }
+
     private static DnsMessage createAnswerResponse(
             DnsMessage request
     ) {
@@ -1302,6 +1571,20 @@ public class UpstreamDnsClientTest {
             int extendedRcode,
             int version
     ) {
+        return withEdns(
+                message,
+                extendedRcode,
+                version,
+                0
+        );
+    }
+
+    private static DnsMessage withEdns(
+            DnsMessage message,
+            int extendedRcode,
+            int version,
+            int flags
+    ) {
         return new DnsMessage(
                 message.header(),
                 message.questions(),
@@ -1312,10 +1595,50 @@ public class UpstreamDnsClientTest {
                         ResolverQueryFactory.UPSTREAM_UDP_PAYLOAD_SIZE,
                         extendedRcode,
                         version,
-                        0,
+                        flags,
                         new byte[0]
                 )
         );
+    }
+
+    private static DnsMessage withHeaderFlags(
+            DnsMessage message,
+            int flags
+    ) {
+        DnsHeader header = message.header();
+
+        return new DnsMessage(
+                new DnsHeader(
+                        header.id(),
+                        flags,
+                        header.qdCount(),
+                        header.anCount(),
+                        header.nsCount(),
+                        header.arCount()
+                ),
+                message.questions(),
+                message.answers(),
+                message.authorities(),
+                message.additionals(),
+                message.edns().orElse(null)
+        );
+    }
+
+    private static void assertDnssecValidationQuery(
+            DnsMessage query
+    ) {
+        EdnsInfo edns = query.edns().orElseThrow();
+
+        assertEquals(0x0010, query.header().flags());
+        assertFalse((query.header().flags() & 0x0020) != 0);
+        assertEquals(
+                ResolverQueryFactory.UPSTREAM_UDP_PAYLOAD_SIZE,
+                edns.udpPayloadSize()
+        );
+        assertEquals(EdnsInfo.VERSION_ZERO, edns.version());
+        assertEquals(EdnsInfo.DNSSEC_OK_FLAG, edns.flags());
+        assertTrue(edns.dnssecOk());
+        assertEquals(0, edns.options().length);
     }
 
     private static DnsMessage createCorrelatedResponse(

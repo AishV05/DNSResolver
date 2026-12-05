@@ -9,10 +9,15 @@ import java.security.SecureRandom;
 import org.junit.jupiter.api.Test;
 
 import com.ayushman.dns.protocol.DnsMessage;
+import com.ayushman.dns.protocol.DnsPacketParser;
+import com.ayushman.dns.protocol.DnsPacketWriter;
 import com.ayushman.dns.protocol.DnsQuestion;
 import com.ayushman.dns.protocol.EdnsInfo;
 
 public class ResolverQueryFactoryTest {
+
+    private static final int CHECKING_DISABLED_FLAG = 0x0010;
+    private static final int AUTHENTICATED_DATA_FLAG = 0x0020;
 
     private static final DnsQuestion QUESTION =
             new DnsQuestion("example.com", 1, 1);
@@ -35,6 +40,39 @@ public class ResolverQueryFactoryTest {
         assertEquals(0, edns.version());
         assertEquals(0, edns.flags());
         assertFalse(edns.dnssecOk());
+        assertEquals(0, edns.options().length);
+        assertEquals(
+                0,
+                query.header().flags()
+                        & (CHECKING_DISABLED_FLAG
+                                | AUTHENTICATED_DATA_FLAG)
+        );
+    }
+
+    @Test
+    void shouldCreateDnssecValidationQueryWithDoAndCdOnly() {
+        DnsMessage query =
+                ResolverQueryFactory.createForDnssecValidation(
+                        QUESTION,
+                        new RecordingSecureRandom(0xA5A5)
+                );
+
+        DnsMessage encoded =
+                DnsPacketParser.parse(
+                        DnsPacketWriter.buildQuery(query)
+                );
+        EdnsInfo edns = encoded.edns().orElseThrow();
+
+        assertEquals(0xA5A5, encoded.header().id());
+        assertEquals(
+                CHECKING_DISABLED_FLAG,
+                encoded.header().flags()
+        );
+        assertEquals(0, encoded.header().flags() & AUTHENTICATED_DATA_FLAG);
+        assertEquals(0, encoded.header().flags() & 0x0100);
+        assertEquals(EdnsInfo.VERSION_ZERO, edns.version());
+        assertEquals(EdnsInfo.DNSSEC_OK_FLAG, edns.flags());
+        assertEquals(true, edns.dnssecOk());
         assertEquals(0, edns.options().length);
     }
 

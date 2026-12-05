@@ -22,7 +22,7 @@ self-contained object merely because its outer owner name parsed correctly.
 
 ## Decision
 
-The Week 18B decoder uses one explicit `DnsFormatException` for malformed wire
+The wire decoder decoder uses one explicit `DnsFormatException` for malformed wire
 input. Primitive reads check their bounds before advancing. The message parser
 preflights section counts against the minimum remaining wire size, validates
 every declared RDATA slice, rejects bytes left after the declared sections, and
@@ -43,7 +43,7 @@ Name decoding has the following invariants:
   label boundary.
 
 When parsing RDATA, the decoder expands packet-relative names into canonical,
-uncompressed wire names before constructing a `DnsRecord`. Week 18B applies
+uncompressed wire names before constructing a `DnsRecord`. wire decoder applies
 this rule to `NS`, `CNAME`, `PTR`, `MX`, `SOA`, `DNAME`, and `SRV`, plus the
 legacy name-bearing RFC 3597-era layouts: `MD`, `MF`, `MB`,
 `MG`, `MR`, `MINFO`, `RP`, `AFSDB`, `RT`, `SIG`, `PX`, `NXT`, `NAPTR`, `KX`,
@@ -62,7 +62,7 @@ RDATA remains opaque and must not drive alias, referral, or negative-cache
 decisions. Adding resolver meaning for another record type requires adding its
 type-specific wire validation first.
 
-Deterministic tests activate every structural packet in the Week 18A corpus
+Deterministic tests activate every structural packet in the initial safety baseline corpus
 under a deadline. Separate round-trip tests parse compressed name-bearing
 records, write them at new offsets, parse them again, and compare the detached
 RDATA. These tests are the regression evidence for the wire boundary; public
@@ -77,10 +77,10 @@ The stricter decoder can reject packets that a permissive implementation might
 have accepted, including forward compression pointers, trailing bytes, invalid
 fixed-size address records, and malformed EDNS option framing.
 
-The decoder still establishes only structural safety. Week 18B does not prove
+The decoder still establishes only structural safety. wire decoder does not prove
 that an upstream response belongs to a query, that referral glue is eligible,
 that a CNAME chain terminates, or that a record may enter the cache. Exact
-transaction correlation is Week 18C, delegation and alias semantics are Week
-18D, cache provenance and TTL behavior are Week 18E, and full transport/fuzz
-evidence is Week 18F. None of these controls authenticates DNS data; DNSSEC
+transaction correlation is exchange-correlation layer, delegation and alias semantics are
+resolver-semantics layer, cache provenance and TTL behavior are cache-integrity layer, and full transport/fuzz
+evidence is adversarial-operations layer. None of these controls authenticates DNS data; DNSSEC
 validation and public-recursive deployment remain outside the project scope.

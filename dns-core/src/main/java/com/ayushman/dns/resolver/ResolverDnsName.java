@@ -81,6 +81,20 @@ final class ResolverDnsName {
         return labels.size();
     }
 
+    byte[] uncompressedWireData() {
+        ByteBuffer wire = ByteBuffer.allocate(MAX_WIRE_NAME_BYTES);
+        for (String label : labels) {
+            byte[] bytes = label.getBytes(StandardCharsets.ISO_8859_1);
+            wire.put((byte) bytes.length);
+            wire.put(bytes);
+        }
+        wire.put((byte) 0);
+        byte[] result = new byte[wire.position()];
+        wire.flip();
+        wire.get(result);
+        return result;
+    }
+
     @Override
     public boolean equals(Object other) {
         return other instanceof ResolverDnsName name

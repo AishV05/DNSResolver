@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit;
 import com.ayushman.dns.resolver.DnsResolver;
 import com.ayushman.dns.resolver.RecursiveResolver;
 import com.ayushman.dns.resolver.UpstreamDnsClient;
+import com.ayushman.dns.dnssec.DnssecRuntimeConfig;
 
 /** Coordinates UDP and TCP listeners as one readiness and lifecycle unit. */
 public final class DnsServer implements AutoCloseable {
@@ -336,7 +337,8 @@ public final class DnsServer implements AutoCloseable {
                 com.ayushman.dns.resolver.RootServers.ROOT_SERVERS,
                 config.resolverCacheConfig(),
                 System::nanoTime,
-                metrics
+                metrics,
+                DnssecRuntimeConfig.fromSystem()
         );
         return new ConfiguredRuntime(resolver, metrics);
     }

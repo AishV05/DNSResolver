@@ -306,18 +306,12 @@ class DnsRdataCodecLegacyTypesTest {
     }
 
     @Test
-    void leavesPostRfc3597TypesOpaque() {
+    void leavesUnknownPostRfc3597TypesOpaqueButValidatesRrsig() {
         byte[] pointerShapedData = new byte[] {
                 1, 2, (byte) 0xC0, 0, 3, 4
         };
 
-        DnsRdataCodec.NormalizedRdata rrsig =
-                DnsRdataCodec.normalize(
-                        46,
-                        pointerShapedData,
-                        0,
-                        pointerShapedData.length
-                );
+        assertMalformed(46, pointerShapedData);
         DnsRdataCodec.NormalizedRdata svcb =
                 DnsRdataCodec.normalize(
                         64,
@@ -326,11 +320,9 @@ class DnsRdataCodecLegacyTypesTest {
                         pointerShapedData.length
                 );
 
-        assertArrayEquals(pointerShapedData, rrsig.wireData());
         assertArrayEquals(pointerShapedData, svcb.wireData());
-        assertFalse(rrsig.resolverControlSafe());
         assertFalse(svcb.resolverControlSafe());
-        assertFalse(DnsRdataCodec.normalizesNameData(46));
+        assertTrue(DnsRdataCodec.normalizesNameData(46));
         assertFalse(DnsRdataCodec.normalizesNameData(64));
     }
 

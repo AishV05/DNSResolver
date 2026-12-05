@@ -62,8 +62,8 @@ server-issued generation. A control-plane outage can make reporting degraded
 without removing a healthy resolver or its last-known-good policy from
 service.
 
-At the end of Week 19C the Admin status endpoint intentionally remained
+At the end of runtime reporter the Admin status endpoint intentionally remained
 `DATA_PLANE_UNOBSERVED`: receiving a latest report alone was not a definition
-of freshness, expected fleet membership, or whole-fleet convergence. Week 19D
+of freshness, expected fleet membership, or whole-fleet convergence. convergence service
 adds those calculations and their operator-facing API in
 [ADR 0029](0029-compute-resolver-fleet-policy-convergence.md).

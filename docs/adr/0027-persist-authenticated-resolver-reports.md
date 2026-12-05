@@ -75,7 +75,7 @@ session starts. The same migration also boots under the project PostgreSQL
 Compose path; H2 concurrency is functional evidence, not a substitute for
 PostgreSQL locking validation.
 
-This phase did not add a DNS-side reporting thread, Compose credential
+This scope did not add a DNS-side reporting thread, Compose credential
 provisioning, freshness evaluation, fleet views, retention, metrics, or alerts.
 Those capabilities were added incrementally by ADRs 0028 through 0031. In
 particular, ADR 0031 preserves the permanent boot-replay invariant in a minimal

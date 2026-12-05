@@ -11,6 +11,7 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 
+import com.ayushman.dns.protocol.DnsHeader;
 import com.ayushman.dns.protocol.DnsMessage;
 import com.ayushman.dns.protocol.DnsPacketParser;
 import com.ayushman.dns.protocol.DnsPacketWriter;
@@ -38,6 +39,8 @@ public class UpstreamDnsClient {
     private static final int OPCODE_MASK = 0x7800;
 
     private static final int RESERVED_Z_FLAG = 0x0040;
+
+    private static final int AUTHENTICATED_DATA_FLAG = 0x0020;
 
     private static final int RCODE_MASK = 0x000F;
 
@@ -144,14 +147,14 @@ public class UpstreamDnsClient {
 
                 if (isTruncated(response)) {
 
-                    return queryOverTcp(
+                    response = queryOverTcp(
                             serverAddress,
                             request,
                             expectedResponse
                     );
                 }
 
-                return response;
+                return clearAuthenticatedData(response);
 
             } catch (IOException e) {
                 lastFailure = e;
@@ -461,6 +464,33 @@ public class UpstreamDnsClient {
     ) {
 
         return (response.header().flags() & TRUNCATED_FLAG) != 0;
+    }
+
+    private DnsMessage clearAuthenticatedData(
+            DnsMessage response
+    ) {
+
+        DnsHeader header = response.header();
+
+        if ((header.flags() & AUTHENTICATED_DATA_FLAG) == 0) {
+            return response;
+        }
+
+        return new DnsMessage(
+                new DnsHeader(
+                        header.id(),
+                        header.flags() & ~AUTHENTICATED_DATA_FLAG,
+                        header.qdCount(),
+                        header.anCount(),
+                        header.nsCount(),
+                        header.arCount()
+                ),
+                response.questions(),
+                response.answers(),
+                response.authorities(),
+                response.additionals(),
+                response.edns().orElse(null)
+        );
     }
 
     private record ExpectedResponse(

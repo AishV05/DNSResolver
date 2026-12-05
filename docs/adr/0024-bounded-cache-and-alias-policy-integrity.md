@@ -66,7 +66,7 @@ rule from accidentally disabling delegation infrastructure.
   recursion is in progress.
 - The cache does not implement stale-while-revalidate, prefetch, persistence,
   or cross-instance sharing.
-- Week 18F adds fixed-cardinality cache hit, miss, and eviction telemetry as
+- adversarial-operations layer adds fixed-cardinality cache hit, miss, and eviction telemetry as
   recorded in ADR 0025.
 - DNSSEC validation remains out of scope; cached data is semantically validated
   but not cryptographically authenticated.

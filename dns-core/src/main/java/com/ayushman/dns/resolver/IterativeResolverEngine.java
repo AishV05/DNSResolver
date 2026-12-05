@@ -1,10 +1,26 @@
 package com.ayushman.dns.resolver;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
+import com.ayushman.dns.dnssec.DnssecAuthoritativeAbsenceEvidence;
+import com.ayushman.dns.dnssec.DnssecCanonicalName;
+import com.ayushman.dns.dnssec.DnssecNegativeResponseEvidence;
+import com.ayushman.dns.dnssec.DnssecRdataCodec;
+import com.ayushman.dns.dnssec.DnssecResolutionEvidence;
+import com.ayushman.dns.dnssec.DnssecRrsetEvidence;
+import com.ayushman.dns.dnssec.DnssecValidationDataSource;
+import com.ayushman.dns.dnssec.DnssecValidationLimits;
+import com.ayushman.dns.dnssec.DnssecLookupResult;
+import com.ayushman.dns.dnssec.RrsigRecordData;
+import com.ayushman.dns.dnssec.DnssecZoneLink;
 import com.ayushman.dns.policy.DnsResolutionPolicy;
 import com.ayushman.dns.protocol.DnsHeader;
 import com.ayushman.dns.protocol.DnsMessage;
@@ -25,6 +41,11 @@ final class IterativeResolverEngine {
     private static final int TYPE_CNAME = 5;
     private static final int TYPE_SOA = 6;
     private static final int TYPE_AAAA = 28;
+    private static final int TYPE_DS = 43;
+    private static final int TYPE_RRSIG = 46;
+    private static final int TYPE_NSEC = 47;
+    private static final int TYPE_DNSKEY = 48;
+    private static final int TYPE_NSEC3 = 50;
     private static final int TYPE_IXFR = 251;
     private static final int TYPE_AXFR = 252;
     private static final int TYPE_ANY = 255;
@@ -85,6 +106,28 @@ final class IterativeResolverEngine {
             DnsQuestion question,
             DnsResolutionPolicy policy
     ) throws Exception {
+        return execute(question, policy, null).response();
+    }
+
+    DnssecIterativeResolution resolveForDnssec(
+            DnsQuestion question,
+            DnsResolutionPolicy policy,
+            DnssecValidationLimits limits
+    ) throws Exception {
+        Objects.requireNonNull(limits, "limits");
+        ResolutionExecution execution = execute(question, policy, limits);
+        DnssecEvidenceTrace trace = execution.context().trace();
+        return new DnssecIterativeResolution(
+                trace.build(question, execution.response()),
+                trace.dataSource(client)
+        );
+    }
+
+    private ResolutionExecution execute(
+            DnsQuestion question,
+            DnsResolutionPolicy policy,
+            DnssecValidationLimits limits
+    ) throws Exception {
         if (question == null || policy == null) {
             throw new IllegalArgumentException(
                     "question and policy must not be null"
@@ -96,16 +139,17 @@ final class IterativeResolverEngine {
             throw failure("Unsupported recursive DNS question");
         }
 
-        ResolutionContext context = new ResolutionContext(policy);
+        ResolutionContext context = new ResolutionContext(policy, limits);
         LinkedHashSet<ResolverDnsName> aliases = new LinkedHashSet<>();
         aliases.add(nameOf(question.name(), "question"));
 
-        return resolveFromRoots(
+        DnsMessage response = resolveFromRoots(
                 question,
                 context,
                 aliases,
                 ResolutionPurpose.CLIENT_ANSWER
         );
+        return new ResolutionExecution(response, context);
     }
 
     private DnsMessage resolveFromRoots(
@@ -144,13 +188,15 @@ final class IterativeResolverEngine {
             if (lastFailure != null) {
                 observer.nameserverFailover();
             }
+            TraceCheckpoint checkpoint = context.checkpoint();
             try {
                 LinkedHashSet<ResolverDnsName> branchAliases =
                         new LinkedHashSet<>(aliases);
+                context.observeZone(currentZone, servers, purpose);
                 context.consumeExchange();
                 DnsMessage response = client.query(
                         server,
-                        ResolverQueryFactory.create(question)
+                        context.query(question)
                 );
 
                 validateEnvelope(question, response);
@@ -164,6 +210,7 @@ final class IterativeResolverEngine {
                         purpose
                 );
             } catch (UpstreamDnsException candidateFailure) {
+                context.restore(checkpoint);
                 lastFailure = candidateFailure;
             }
         }
@@ -190,7 +237,9 @@ final class IterativeResolverEngine {
             return authoritativeNegative(
                     question,
                     currentZone,
-                    response
+                    response,
+                    context,
+                    purpose
             );
         }
 
@@ -218,6 +267,7 @@ final class IterativeResolverEngine {
         if (delegation != null) {
             return followDelegation(
                     question,
+                    currentZone,
                     response,
                     delegation,
                     referralDepth,
@@ -229,6 +279,13 @@ final class IterativeResolverEngine {
 
         DnsRecord soa = relevantSoa(question, currentZone, response);
         if (isAuthoritative(response) && soa != null) {
+            context.retainNegative(
+                    question,
+                    currentZone,
+                    response,
+                    soa,
+                    purpose
+            );
             return sanitized(
                     question,
                     response.header().flags(),
@@ -287,6 +344,12 @@ final class IterativeResolverEngine {
                         purpose
                 );
                 accepted.addAll(terminal);
+                context.retainAnswers(
+                        currentZone,
+                        terminal,
+                        response,
+                        purpose
+                );
                 return sanitized(
                         question,
                         response.header().flags(),
@@ -304,6 +367,12 @@ final class IterativeResolverEngine {
                         purpose
                 );
                 accepted.addAll(cnames);
+                context.retainAnswers(
+                        currentZone,
+                        cnames,
+                        response,
+                        purpose
+                );
                 return sanitized(
                         question,
                         response.header().flags(),
@@ -315,6 +384,12 @@ final class IterativeResolverEngine {
             if (!terminal.isEmpty()) {
                 requireAuthoritative(response);
                 accepted.addAll(terminal);
+                context.retainAnswers(
+                        currentZone,
+                        terminal,
+                        response,
+                        purpose
+                );
                 return sanitized(
                         question,
                         response.header().flags(),
@@ -366,6 +441,12 @@ final class IterativeResolverEngine {
             }
 
             accepted.addAll(cnames);
+            context.retainAnswers(
+                    currentZone,
+                    cnames,
+                    response,
+                    purpose
+            );
             currentName = target.name();
             currentPresentation = target.presentation();
 
@@ -398,7 +479,9 @@ final class IterativeResolverEngine {
     private DnsMessage authoritativeNegative(
             DnsQuestion question,
             ResolverDnsName currentZone,
-            DnsMessage response
+            DnsMessage response,
+            ResolutionContext context,
+            ResolutionPurpose purpose
     ) throws UpstreamDnsException {
         requireAuthoritative(response);
 
@@ -414,6 +497,14 @@ final class IterativeResolverEngine {
                     "NXDOMAIN response did not contain a relevant SOA proof"
             );
         }
+
+        context.retainNegative(
+                question,
+                currentZone,
+                response,
+                soa,
+                purpose
+        );
 
         return sanitized(
                 question,
@@ -490,6 +581,7 @@ final class IterativeResolverEngine {
 
     private DnsMessage followDelegation(
             DnsQuestion question,
+            ResolverDnsName currentZone,
             DnsMessage referralResponse,
             Delegation delegation,
             int referralDepth,
@@ -500,6 +592,12 @@ final class IterativeResolverEngine {
         if (referralDepth >= MAX_REFERRAL_DEPTH) {
             throw failure("Referral depth limit exceeded");
         }
+
+        context.retainDelegation(
+                currentZone,
+                delegation.zone(),
+                purpose
+        );
 
         int candidateCount = 0;
         UpstreamDnsException lastFailure = null;
@@ -803,7 +901,7 @@ final class IterativeResolverEngine {
         }
     }
 
-    private boolean isAuthoritative(DnsMessage response) {
+    private static boolean isAuthoritative(DnsMessage response) {
         return (response.header().flags() & FLAG_AA) != 0;
     }
 
@@ -905,14 +1003,88 @@ final class IterativeResolverEngine {
 
     private final class ResolutionContext {
         private final DnsResolutionPolicy policy;
+        private final com.ayushman.dns.dnssec.DnssecValidationLimits dnssecLimits;
+        private final DnssecEvidenceTrace trace;
         private int upstreamExchanges;
         private int cnameHops;
         private int nameServerLookups;
         private final Set<ResolverDnsName> activeNameServerLookups =
                 new LinkedHashSet<>();
 
-        private ResolutionContext(DnsResolutionPolicy policy) {
+        private ResolutionContext(
+                DnsResolutionPolicy policy,
+                com.ayushman.dns.dnssec.DnssecValidationLimits dnssecLimits
+        ) {
             this.policy = policy;
+            this.dnssecLimits = dnssecLimits;
+            this.trace = new DnssecEvidenceTrace(dnssecLimits);
+        }
+
+        private com.ayushman.dns.protocol.DnsMessage query(
+                DnsQuestion question
+        ) {
+            return dnssecLimits == null
+                    ? ResolverQueryFactory.create(question)
+                    : ResolverQueryFactory.createForDnssecValidation(question);
+        }
+
+        private TraceCheckpoint checkpoint() {
+            return trace.checkpoint();
+        }
+
+        private DnssecEvidenceTrace trace() {
+            return trace;
+        }
+
+        private void restore(TraceCheckpoint checkpoint) {
+            trace.restore(checkpoint);
+        }
+
+        private void observeZone(
+                ResolverDnsName zone,
+                List<String> servers,
+                ResolutionPurpose purpose
+        ) {
+            if (dnssecLimits != null
+                    && purpose == ResolutionPurpose.CLIENT_ANSWER) {
+                trace.observeZone(zone, servers);
+            }
+        }
+
+        private void retainAnswers(
+                ResolverDnsName zone,
+                List<DnsRecord> selected,
+                DnsMessage response,
+                ResolutionPurpose purpose
+        ) {
+            if (dnssecLimits != null
+                    && purpose == ResolutionPurpose.CLIENT_ANSWER) {
+                trace.retainAnswers(zone, selected, response);
+            }
+        }
+
+        private void retainNegative(
+                DnsQuestion question,
+                ResolverDnsName zone,
+                DnsMessage response,
+                DnsRecord soa,
+                ResolutionPurpose purpose
+        ) {
+            if (dnssecLimits != null
+                    && purpose == ResolutionPurpose.CLIENT_ANSWER) {
+                trace.retainNegative(question, zone, response, soa);
+            }
+        }
+
+        private void retainDelegation(
+                ResolverDnsName parent,
+                ResolverDnsName child,
+                ResolutionPurpose purpose
+        ) {
+            if (dnssecLimits != null
+                    && purpose == ResolutionPurpose.CLIENT_ANSWER) {
+                trace.retainDelegation(parent, child);
+            }
         }
 
         private void consumeExchange() throws UpstreamDnsException {
@@ -944,6 +1116,283 @@ final class IterativeResolverEngine {
 
         private void endNameServerLookup(ResolverDnsName name) {
             activeNameServerLookups.remove(name);
+        }
+    }
+
+    private record ResolutionExecution(
+            DnsMessage response,
+            ResolutionContext context
+    ) {
+    }
+
+    private record TraceCheckpoint(
+            int answerCount,
+            int linkCount,
+            int zoneCount
+    ) {
+    }
+
+    /** Minimal bounded collector; validation remains the authority boundary. */
+    private static final class DnssecEvidenceTrace {
+        private final DnssecValidationLimits limits;
+        private final List<DnssecZoneLink> links = new ArrayList<>();
+        private final List<DnssecRrsetEvidence> answers = new ArrayList<>();
+        private final Map<ResolverDnsName, List<String>> zones =
+                new LinkedHashMap<>();
+        private DnssecNegativeResponseEvidence negative;
+
+        private DnssecEvidenceTrace(DnssecValidationLimits limits) {
+            this.limits = limits;
+        }
+
+        private TraceCheckpoint checkpoint() {
+            return new TraceCheckpoint(answers.size(), links.size(), zones.size());
+        }
+
+        private void restore(TraceCheckpoint checkpoint) {
+            while (answers.size() > checkpoint.answerCount()) {
+                answers.remove(answers.size() - 1);
+            }
+            while (links.size() > checkpoint.linkCount()) {
+                links.remove(links.size() - 1);
+            }
+            while (zones.size() > checkpoint.zoneCount()) {
+                ResolverDnsName last = null;
+                for (ResolverDnsName key : zones.keySet()) {
+                    last = key;
+                }
+                if (last == null) {
+                    break;
+                }
+                zones.remove(last);
+            }
+            negative = null;
+        }
+
+        private void observeZone(ResolverDnsName zone, List<String> servers) {
+            zones.putIfAbsent(zone, List.copyOf(servers));
+        }
+
+        private void retainDelegation(
+                ResolverDnsName parent,
+                ResolverDnsName child
+        ) {
+            DnssecCanonicalName parentName = DnssecCanonicalName
+                    .fromUncompressedWire(parent.uncompressedWireData());
+            DnssecCanonicalName childName = DnssecCanonicalName
+                    .fromUncompressedWire(child.uncompressedWireData());
+            if (links.stream().noneMatch(link ->
+                    link.parentZone().equals(parentName)
+                            && link.childZone().equals(childName))) {
+                links.add(new DnssecZoneLink(parentName, childName));
+            }
+        }
+
+        private void retainAnswers(
+                ResolverDnsName zone,
+                List<DnsRecord> selected,
+                DnsMessage response
+        ) {
+            if (selected.isEmpty()) {
+                return;
+            }
+            int type = selected.get(0).type();
+            int qclass = selected.get(0).qclass();
+            List<DnsRecord> records = selected.stream()
+                    .filter(record -> record.type() == type
+                            && record.qclass() == qclass)
+                    .toList();
+            List<DnsRecord> signatures = response.answers().stream()
+                    .filter(record -> record.type() == TYPE_RRSIG
+                            && record.qclass() == qclass)
+                    .filter(record -> covers(record, type))
+                    .toList();
+            DnssecCanonicalName canonicalZone = DnssecCanonicalName
+                    .fromUncompressedWire(zone.uncompressedWireData());
+            if (records.size() > limits.maxRecordsPerRrset()
+                    || signatures.size() > limits.maxRrsigRecordsPerRrset()) {
+                return;
+            }
+            answers.add(new DnssecRrsetEvidence(
+                    canonicalZone,
+                    records,
+                    signatures
+            ));
+        }
+
+        private void retainNegative(
+                DnsQuestion question,
+                ResolverDnsName zone,
+                DnsMessage response,
+                DnsRecord soa
+        ) {
+            // Denial records are retained only when they are actually present;
+            // the runtime validator will reject a trace without them.
+            List<DnssecRrsetEvidence> proofs = new ArrayList<>();
+            for (int type : List.of(TYPE_NSEC, TYPE_NSEC3)) {
+                List<DnsRecord> records = response.authorities().stream()
+                        .filter(record -> record.type() == type)
+                        .toList();
+                if (!records.isEmpty()) {
+                    List<DnsRecord> signatures = response.authorities().stream()
+                            .filter(record -> record.type() == TYPE_RRSIG)
+                            .filter(record -> covers(record, type))
+                            .toList();
+                    proofs.add(new DnssecRrsetEvidence(
+                            DnssecCanonicalName.fromUncompressedWire(
+                                    zone.uncompressedWireData()
+                            ),
+                            records,
+                            signatures
+                    ));
+                }
+            }
+            if (!proofs.isEmpty()) {
+                DnssecRrsetEvidence soaEvidence = new DnssecRrsetEvidence(
+                        DnssecCanonicalName.fromUncompressedWire(
+                                zone.uncompressedWireData()
+                        ),
+                        List.of(soa),
+                        response.authorities().stream()
+                                .filter(record -> record.type() == TYPE_RRSIG)
+                                .filter(record -> covers(record, TYPE_SOA))
+                                .toList()
+                );
+                negative = new DnssecNegativeResponseEvidence(
+                        response.header().flags() & RCODE_MASK,
+                        DnssecCanonicalName.fromPresentation(question.name()),
+                        question.type(),
+                        DnssecCanonicalName.fromUncompressedWire(
+                                zone.uncompressedWireData()
+                        ),
+                        soaEvidence,
+                        proofs,
+                        Optional.empty()
+                );
+            }
+        }
+
+        private DnssecResolutionEvidence build(
+                DnsQuestion question,
+                DnsMessage safeResponse
+        ) {
+            return new DnssecResolutionEvidence(
+                    question,
+                    links,
+                    answers,
+                    Optional.ofNullable(negative),
+                    safeResponse
+            );
+        }
+
+        private DnssecValidationDataSource dataSource(
+                UpstreamDnsClient upstream
+        ) {
+            return (zone, owner, type, dnsClass) -> {
+                List<String> servers = zones.get(
+                        ResolverDnsName.from(zone.presentation())
+                );
+                if (servers == null || servers.isEmpty()) {
+                    return DnssecLookupResult.unavailable();
+                }
+                DnsQuestion query = new DnsQuestion(
+                        owner.presentation(),
+                        type,
+                        dnsClass
+                );
+                for (String server : servers) {
+                    try {
+                        DnsMessage response = upstream.query(
+                                server,
+                                ResolverQueryFactory
+                                        .createForDnssecValidation(query)
+                        );
+                        validateEvidenceEnvelope(query, response);
+                        List<DnsRecord> records = response.answers().stream()
+                                .filter(record -> record.type() == type
+                                        && record.qclass() == dnsClass)
+                                .filter(record -> sameName(record.name(), owner))
+                                .toList();
+                        if (records.isEmpty()) {
+                            if (isAuthoritative(response)) {
+                                return DnssecLookupResult.authoritativeAbsent();
+                            }
+                            continue;
+                        }
+                        List<DnsRecord> signatures = response.answers().stream()
+                                .filter(record -> record.type() == TYPE_RRSIG
+                                        && record.qclass() == dnsClass)
+                                .filter(record -> sameName(record.name(), owner))
+                                .filter(record -> covers(record, type))
+                                .toList();
+                        if (signatures.isEmpty()) {
+                            return DnssecLookupResult.found(
+                                    new DnssecRrsetEvidence(
+                                            zone,
+                                            records,
+                                            List.of()
+                                    )
+                            );
+                        }
+                        return DnssecLookupResult.found(
+                                new DnssecRrsetEvidence(
+                                        zone,
+                                        records,
+                                        signatures
+                                )
+                        );
+                    } catch (Exception ignored) {
+                        // Try the next authoritative address; do not turn a
+                        // transport failure into an unsigned success.
+                    }
+                }
+                return DnssecLookupResult.unavailable();
+            };
+        }
+
+        private static void validateEvidenceEnvelope(
+                DnsQuestion question,
+                DnsMessage response
+        ) throws UpstreamDnsException {
+            if (response == null || response.questions().size() != 1
+                    || response.questions().get(0).type() != question.type()
+                    || response.questions().get(0).qclass()
+                            != question.qclass()
+                    || !sameName(
+                            response.questions().get(0).name(),
+                            DnssecCanonicalName.fromPresentation(
+                                    question.name()
+                            ))
+                    || (response.header().flags() & FLAG_QR) == 0) {
+                throw new UpstreamDnsException(
+                        "DNSSEC evidence response did not echo its query"
+                );
+            }
+        }
+
+        private static boolean sameName(
+                String presentation,
+                DnssecCanonicalName expected
+        ) {
+            try {
+                return DnssecCanonicalName.fromPresentation(presentation)
+                        .equals(expected);
+            } catch (RuntimeException malformed) {
+                return false;
+            }
+        }
+
+        private static boolean covers(
+                DnsRecord record,
+                int type
+        ) {
+            try {
+                RrsigRecordData signature = (RrsigRecordData)
+                        DnssecRdataCodec.decode(TYPE_RRSIG, record.rdata());
+                return signature.typeCovered() == type;
+            } catch (RuntimeException ignored) {
+                return false;
+            }
         }
     }
 }

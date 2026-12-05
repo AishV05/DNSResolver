@@ -31,7 +31,7 @@ plane authenticates its exact bytes. It is never included in a release or
 deployment bundle, passed as an environment value, printed, or exposed in
 health and metrics.
 
-First-start orchestration is phased:
+First-start orchestration is ordered:
 
 1. start PostgreSQL and the Admin API with the bootstrap overlay;
 2. create or validate the fixed reader identity;
@@ -74,7 +74,7 @@ transactional policy CRUD to authenticated distribution and low-latency live
 enforcement. Network membership, role scope, secret placement, startup order,
 readiness, metrics, and failure behavior are all machine-validated.
 
-At this phase the Admin API still reported `DATA_PLANE_UNOBSERVED`. Polling and
+At this scope the Admin API still reported `DATA_PLANE_UNOBSERVED`. Polling and
 Prometheus telemetry did not form a durable per-instance acknowledgement
 registry. ADRs 0026-0029 later add a separate authenticated self-report channel
 and convergence view; it still does not claim independent proof of every DNS

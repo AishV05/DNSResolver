@@ -62,7 +62,7 @@ transport values.
 
 Prometheus alerts when required policy is not ready, synchronization is stale,
 or failures repeat. Grafana displays policy readiness, revision/rule count,
-sync freshness/outcomes, and decisions by transport. At this phase the Admin
+sync freshness/outcomes, and decisions by transport. At this scope the Admin
 API continued to report `DATA_PLANE_UNOBSERVED`: scraped resolver telemetry is
 not a control-plane acknowledgement protocol. ADRs 0026-0029 later add a
 separate authenticated report channel and fleet-convergence view.

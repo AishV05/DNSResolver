@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 class AdversarialDnsPacketCorpusTest {
 
     @Test
-    void coversEveryWeek18aMalformedPacketCategory() {
+    void coversEveryMalformedPacketCategory() {
         Set<AdversarialDnsPacketCorpus.Category> categories = EnumSet.noneOf(
                 AdversarialDnsPacketCorpus.Category.class
         );
@@ -56,7 +56,7 @@ class AdversarialDnsPacketCorpusTest {
     }
 
     @Test
-    void everyFixtureHasTheWeek18FormatErrorDisposition() {
+    void everyFixtureHasTheExpectedFormatErrorDisposition() {
         AdversarialDnsPacketCorpus.all().forEach(fixture -> assertEquals(
                 AdversarialDnsPacketCorpus.ExpectedDisposition.REJECT_AS_FORMAT_ERROR,
                 fixture.expectedDisposition(),

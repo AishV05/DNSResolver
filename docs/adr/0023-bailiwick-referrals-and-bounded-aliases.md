@@ -19,10 +19,10 @@ section as terminal has the same problem at the response boundary. Referrals
 without usable glue and CNAME chains also introduce nested resolution, cycles,
 and resource-exhaustion paths that must have explicit bounds.
 
-Week 18D is the semantic resolver gate between a correlated exchange and a
+resolver-semantics layer is the semantic resolver gate between a correlated exchange and a
 decision to follow a delegation or return an answer. Cache provenance, RRset
 TTL behavior, and negative-cache validation were deliberately deferred to the
-separate Week 18E gate now recorded in ADR 0024.
+separate cache-integrity layer gate now recorded in ADR 0024.
 
 ## Decision
 
@@ -109,13 +109,13 @@ resolution failure and ultimately produces `SERVFAIL`.
 
 This decision controls which packet-derived records may steer recursion or
 satisfy a live lookup. It does not, by itself, grant permission to cache every
-record in an otherwise accepted response. Week 18D returns a sanitized final
+record in an otherwise accepted response. resolver-semantics layer returns a sanitized final
 response and does not cache referrals or intermediate nameserver lookups. The
 follow-on cache provenance, per-RRset TTL, negative-aging, and failed-transaction
 contract is supplied by [ADR 0024](0024-bounded-cache-and-alias-policy-integrity.md),
 not by this decision.
 
-Week 18D itself applies policy only at the client-query boundary. ADR 0024
+resolver-semantics layer itself applies policy only at the client-query boundary. ADR 0024
 extends that boundary by capturing one immutable request policy and evaluating
 every client-visible CNAME target, while retaining an explicit exemption for
 nameserver-address infrastructure.

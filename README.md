@@ -24,31 +24,65 @@ database traffic remain outside the DNS query path.
 Client and upstream DNS packets are untrusted even in the private deployment.
 The [DNS data-plane threat model](docs/security/dns-threat-model.md) defines the
 supported protocol profile, exact `FORMERR`/`SERVFAIL` failure contract, cache
-provenance, and the deterministic adversarial acceptance plan. Week 18A adds
-that contract and its test fixtures. Week 18B adds bounded primitive and name
+provenance, and the deterministic adversarial acceptance plan. The initial safety
+baseline adds that contract and its test fixtures. The wire decoder adds bounded primitive and name
 decoding, explicit format failures, immutable parsed data, strict EDNS framing,
-and offset-independent RDATA for the supported name-bearing record types. Week
-18C adds full-range `SecureRandom` upstream transaction IDs, connected UDP
+and offset-independent RDATA for the supported name-bearing record types. The
+exchange-correlation layer adds full-range `SecureRandom` upstream transaction IDs, connected UDP
 source filtering, exact UDP/TCP response correlation, absolute exchange
 deadlines plus a fixed rejection budget, validated UDP-to-TCP fallback,
 iterative `RD=0` queries, and client response-flag
-sanitization. Week 18D accepts only standard `IN` questions for recursion,
+sanitization. The resolver-semantics layer accepts only standard `IN` questions for recursion,
 returns `NOTIMP` for other QCLASS values and `AXFR`/`IXFR`, validates
 bailiwick-aware referrals, fails over across eligible nameservers, resolves
 out-of-bailiwick nameserver addresses from the roots, and returns only complete
-bounded CNAME chains with relevant authoritative answers. Week 18E adds
+bounded CNAME chains with relevant authoritative answers. The cache-integrity layer adds
 label-aware bounded LRU caches, per-RRset TTL normalization and aging,
 SOA-derived negative lifetimes, failed-transaction isolation, and request-wide
-policy checks for every client-visible CNAME target. The final Week 18F gate
+policy checks for every client-visible CNAME target. The adversarial-operations layer
 adds repeatable Jazzer and deterministic corpus tests, dnsjava interoperability
 checks, privacy-safe resolver/cache telemetry, dashboards, and tested alerts.
-The resolver does not implement DNSSEC validation. See
+The resolver's default mode remains non-validating, while an explicit
+`REQUIRED` mode now performs bounded positive-chain DNSSEC validation and
+fails closed on incomplete evidence. The DNSSEC contract defines
+the fail-closed contract and deterministic signed fixtures. The DNSSEC wire/canonical foundation adds
+strict DS, DNSKEY, RRSIG, NSEC, and NSEC3 models, canonical names and RRsets,
+an opt-in `DO=1`/`CD=1` query factory, and upstream `AD` stripping. The DNSSEC
+cryptographic layer adds a versioned, deliberately non-IANA-complete cryptographic profile; bounded
+key-tag and DS checks; strict RSA/SHA-256, ECDSA P-256, and Ed25519 key and
+signature handling; DNS serial-time checks; wildcard owner reconstruction; and
+per-candidate signature verification under a shareable crypto budget. A valid
+primitive check is not an overall `SECURE` result. The positive-chain validator pins a reviewed
+RFC 9718/IANA root-anchor manifest, filters its manually managed validity
+windows, aggregates competing signature candidates, and validates bounded
+positive DS-to-DNSKEY chains, signed CNAME hops, and terminal RRsets over a
+typed injected evidence source. The manifest active on 30 November 2026
+contains the overlapping KSK-2017 and KSK-2024 anchors (key tags 20326 and
+38696), and the offline hierarchy includes a signed cross-zone CNAME and
+two-anchor rollover rehearsal. The runtime evidence adapter adds the bounded authoritative
+evidence adapter, an atomic positive-chain runtime transaction, and explicit
+fail-closed response projection. Negative and CNAME-to-negative runtime
+assembly, plus selected-signature cache normalization, remain deferred and
+are never treated as secure. The denial and cache layer adds bounded signed NSEC and NSEC3
+denial, chain-authenticated insecure delegation, mandatory wildcard denial,
+request-wide NSEC3 hashing limits, proof-expiry-aware positive and negative
+cache APIs, and a complete local `AD`/`CD`/`DO` response projector. Those
+components are available to the explicit `REQUIRED` mode; `DISABLED` remains
+transparent and the listener never asserts `AD` without a validated result.
+See
 [ADR 0020](docs/adr/0020-dns-wire-trust-boundary.md),
 [ADR 0021](docs/adr/0021-bounded-dns-wire-decoding.md),
 [ADR 0022](docs/adr/0022-correlated-upstream-dns-exchanges.md),
-[ADR 0023](docs/adr/0023-bailiwick-referrals-and-bounded-aliases.md), and
-[ADR 0024](docs/adr/0024-bounded-cache-and-alias-policy-integrity.md), and
-[ADR 0025](docs/adr/0025-adversarial-proof-and-privacy-safe-observability.md).
+[ADR 0023](docs/adr/0023-bailiwick-referrals-and-bounded-aliases.md),
+[ADR 0024](docs/adr/0024-bounded-cache-and-alias-policy-integrity.md),
+[ADR 0025](docs/adr/0025-adversarial-proof-and-privacy-safe-observability.md),
+[ADR 0034](docs/adr/0034-dnssec-validation-contract.md),
+[ADR 0035](docs/adr/0035-strict-dnssec-wire-and-canonical-query-foundations.md),
+[ADR 0036](docs/adr/0036-bounded-dnssec-cryptographic-primitives.md),
+[ADR 0037](docs/adr/0037-pinned-trust-anchors-and-positive-dnssec-chains.md),
+[ADR 0038](docs/adr/0038-authenticated-denial-cache-and-client-dnssec-state.md),
+and the
+[v1 algorithm manifest](docs/security/dnssec-algorithm-profile-v1.md).
 
 ## Run locally
 
@@ -278,7 +312,7 @@ last-known-good enforcement during an Admin API outage or invalid credential,
 recovery, rule disable/delete, and automatic runtime-report persistence. See
 [ADR 0019](docs/adr/0019-secure-policy-distribution-deployment.md).
 
-Week 19A defines the framework-free identity, session, ordering, and policy
+identity contract defines the framework-free identity, session, ordering, and policy
 runtime message contracts used by the acknowledgement channel. A
 resolver cannot choose its identity in a report: the control plane will bind a
 registered identity to an authenticated session and issue the session UUID and
@@ -288,7 +322,7 @@ schemas live under `contracts/` and are checked by
 `./scripts/validate-resolver-runtime-contracts.sh`. See
 [ADR 0026](docs/adr/0026-resolver-identity-and-policy-acknowledgement.md).
 
-Week 19B adds the receive side. An administrator registers a canonical resolver
+policy receiver adds the receive side. An administrator registers a canonical resolver
 ID through `POST /api/v1/admin/resolvers`; the response returns the first raw
 machine token once and the database stores only its hash. That identity is
 bound one-to-one to the resolver ID and cannot be created through the generic
@@ -299,7 +333,7 @@ same-sequence retry does not refresh the server receipt timestamp. Unknown,
 duplicate, missing, trailing, and contradictory JSON input is rejected. See
 [ADR 0027](docs/adr/0027-persist-authenticated-resolver-reports.md).
 
-Week 19C adds the DNS-side reporter. A daemon establishes one boot-scoped
+runtime reporter adds the DNS-side reporter. A daemon establishes one boot-scoped
 session, captures coherent policy state outside the query path, and retries an
 immutable `(sequence, payload)` until the Admin API acknowledges it. The
 credential file is reread for rotation, retries use bounded backoff and jitter,
@@ -307,10 +341,10 @@ and a session conflict fences the reporter instead of creating a session
 takeover loop. Reporting degradation never changes DNS readiness or the
 last-known-good policy. Compose and staging provision a stable resolver
 identity and mount its raw token only into DNS. Freshness and whole-fleet
-aggregation are supplied by Week 19D. See
+aggregation are supplied by convergence service. See
 [ADR 0028](docs/adr/0028-background-resolver-runtime-reporting.md).
 
-Week 19D turns those durable reports into an operator-facing convergence view.
+convergence service turns those durable reports into an operator-facing convergence view.
 Enabled registrations define the expected fleet; disabled registrations remain
 visible but are excluded. The Admin API evaluates freshness from its own
 receipt clock and requires the exact published revision and enabled-rule count.
@@ -323,14 +357,14 @@ re-enabling. The default freshness threshold is 120 seconds and can be set with
 `DNS_ADMIN_FLEET_REPORT_FRESHNESS_MILLIS`. See
 [ADR 0029](docs/adr/0029-compute-resolver-fleet-policy-convergence.md).
 
-Week 19E exposes that view to Prometheus through a dedicated authenticated,
+metrics view exposes that view to Prometheus through a dedicated authenticated,
 fixed-cardinality endpoint. A separate `FLEET_METRICS_READER` credential is
 mounted only into Prometheus over the internal `admin-observability` network;
 it cannot read management JSON or mutate policy. The dashboard and alerts show
 Admin target health, fleet convergence, member-state counts, and publication
 targets. See [ADR 0030](docs/adr/0030-authenticated-fleet-prometheus-metrics.md).
 
-Week 19F separates durable replay protection from prunable session detail.
+retention service separates durable replay protection from prunable session detail.
 Every resolver boot keeps a compact permanent fence, while only superseded
 session/report rows older than the configured cutoff are removed in bounded
 batches. Cleanup cannot delete an active session, and replaying a pruned boot
@@ -963,7 +997,7 @@ second. The latter also runs trusted-main code and reads only allowlisted data
 blobs from the release tree; no historical tag script executes. The protected
 host job has no source checkout or contents permission and runs only that minimal
 tooling on the named `dns-staging` runner group. A final hosted, read-only job
-verifies the canonical operation evidence. The workflow remains dormant until
+verifies the canonical operation evidence. The workflow remains disabled until
 that private host, runner group, and `staging` GitHub environment are
 configured. See the
 [private staging runbook](docs/operations/staging.md) and

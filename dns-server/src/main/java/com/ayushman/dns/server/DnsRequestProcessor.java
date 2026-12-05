@@ -350,7 +350,9 @@ final class DnsRequestProcessor {
                 responsePayloadSize(query),
                 0,
                 EdnsInfo.VERSION_ZERO,
-                0,
+                query.edns().map(edns -> edns.dnssecOk()
+                        ? EdnsInfo.DNSSEC_OK_FLAG
+                        : 0).orElse(0),
                 new byte[0]
         );
     }
