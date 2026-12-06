@@ -31,7 +31,7 @@ RUN --mount=type=cache,id=dns-platform-maven,target=/root/.m2,sharing=locked \
         -pl admin-api -am -Drevision="${APP_VERSION}" \
         -DskipTests package
 
-FROM eclipse-temurin:17-jre-jammy@sha256:ec72ba5962b45ae4e7f96bfb5ebf6eeb34a488b967f937c8e14f0aaec688954f
+FROM eclipse-temurin:25-jre-jammy@sha256:1c6798886da1ae157e6c751cedb80eacf15d883e651ffe9acdcc534c19f482de
 
 ARG APP_VERSION
 ARG VCS_REF
