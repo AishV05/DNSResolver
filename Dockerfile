@@ -19,6 +19,7 @@ RUN --mount=type=cache,id=dns-platform-maven,target=/root/.m2,sharing=locked \
         -Daether.connector.http.retryHandler.interval=10000 \
         -Daether.connector.http.retryHandler.intervalMax=60000 \
         -pl dns-server -am -Drevision="${APP_VERSION}" \
+        -Ddns-server-build=true \
         -DskipTests dependency:go-offline
 COPY dns-core/src ./dns-core/src
 COPY dns-server/src ./dns-server/src
@@ -28,6 +29,7 @@ RUN --mount=type=cache,id=dns-platform-maven,target=/root/.m2,sharing=locked \
         -Daether.connector.http.retryHandler.interval=10000 \
         -Daether.connector.http.retryHandler.intervalMax=60000 \
         -pl dns-server -am -Drevision="${APP_VERSION}" \
+        -Ddns-server-build=true \
         -DskipTests package
 
 FROM eclipse-temurin:17-jre-jammy@sha256:ec72ba5962b45ae4e7f96bfb5ebf6eeb34a488b967f937c8e14f0aaec688954f
